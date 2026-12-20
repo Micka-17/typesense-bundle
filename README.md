@@ -268,7 +268,7 @@ Applied on entity properties. Maps a property to a Typesense field.
 | `numDim`           | int      | —       | Vector dimension (required for `float[]` fields)   |
 | `vecDist`          | string   | —       | Vector distance metric: `cosine`, `ip`, `l2sq`     |
 | `hnswParams`       | array    | —       | HNSW index parameters                              |
-| `truncate`         | int      | —       | Max characters (string fields only)                |
+| `truncate`         | int      | 100     | Max characters indexed for each word: only the start of a longer word can be found (string fields only) |
 | `tokenSeparators`  | string[] | []      | Custom token separators                            |
 | `symbolsToIndex`   | string[] | []      | Symbols to include in the index                    |
 
@@ -466,14 +466,16 @@ Compare the live Typesense collection schema against the PHP attribute schema wi
 # Show what would change
 php bin/console micka17:typesense:schema:diff "App\Entity\Product"
 
-# Apply non-destructive changes (add/drop fields) via PATCH
+# Apply the changes that keep the documents (add, drop or rebuild fields) via PATCH
 php bin/console micka17:typesense:schema:diff "App\Entity\Product" --apply
 
 # Force full recreation when field types changed (all documents will be lost)
 php bin/console micka17:typesense:schema:diff "App\Entity\Product" --force-recreate
 ```
 
-The command exits with code `1` (and explains why) when the diff contains field type conflicts or collection-level metadata changes — those require `--force-recreate`.
+The command exits with code `1` (and explains why) when the diff contains changes that require `--force-recreate`: field type conflicts, collection-level metadata, or an option of the default sorting field or of an unstored field.
+
+Every option of the fields is compared (`facet`, `optional`, `sort`, `index`, `locale`…), and the live and generated values are shown. To change an option, `--apply` drops the field and adds it back in the same request: Typesense indexes it again from the stored documents, and computes the embeddings again, at a cost with a remote model. Nested fields go in a second request, after their parent. Secrets inside `embed` are masked by Typesense, so changing only a key is not detected.
 
 ### API Keys
 

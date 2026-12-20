@@ -60,7 +60,8 @@ class SchemaGenerator
                     'name' => $fieldName,
                     'type' => $type,
                     'facet' => $fieldAttribute->facet,
-                    'sort' => $fieldAttribute->sort,
+                    // Typesense rejects a geopoint declared with "sort": false.
+                    'sort' => $fieldAttribute->sort || in_array($type, ['geopoint', 'geopoint[]'], true),
                     'optional' => $fieldAttribute->optional,
                 ],
                 $this->buildAdvancedFieldOptions($fieldAttribute),
@@ -226,7 +227,7 @@ class SchemaGenerator
         $this->setIfNotNull($options, 'async_reference', $attribute->asyncReference);
         // false must be sent explicitly to disable cascade on JOIN fields; null means "omit from schema".
         $this->setIfNotNull($options, 'cascade_delete', $attribute->cascadeDelete);
-        $this->setIfNotNull($options, 'truncate', $attribute->truncate);
+        $this->setIfNotNull($options, 'truncate_len', $attribute->truncate);
         $this->setIfNotEmpty($options, 'token_separators', $attribute->tokenSeparators);
         $this->setIfNotEmpty($options, 'symbols_to_index', $attribute->symbolsToIndex);
         $this->setIfNotNull($options, 'embed', $attribute->embed);

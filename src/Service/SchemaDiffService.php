@@ -42,6 +42,7 @@ class SchemaDiffService
 
         $fieldsToAdd = [];
         $fieldConflicts = [];
+        $fieldsToUpdate = [];
 
         foreach ($generatedFields as $name => $genField) {
             if (!isset($liveFields[$name])) {
@@ -51,6 +52,13 @@ class SchemaDiffService
                     'name' => $name,
                     'live_type' => $liveFields[$name]['type'] ?? 'unknown',
                     'generated_type' => $genField['type'],
+                ];
+            } elseif (($changes = FieldOptionsComparator::compare($genField, $liveFields[$name])) !== []) {
+                $fieldsToUpdate[] = [
+                    'name' => $name,
+                    'changes' => $changes,
+                    'field' => $genField,
+                    'patchable' => $this->isPatchable($name, $live, $liveFields[$name]),
                 ];
             }
         }
@@ -73,7 +81,7 @@ class SchemaDiffService
             }
         }
 
-        return new SchemaDiff($collectionName, $fieldsToAdd, $fieldsToDrop, $fieldConflicts, $metadataChanged);
+        return new SchemaDiff($collectionName, $fieldsToAdd, $fieldsToDrop, $fieldConflicts, $metadataChanged, $fieldsToUpdate);
     }
 
     /**
@@ -90,7 +98,20 @@ class SchemaDiffService
     }
 
     /**
-     * Apply a diff via PATCH (add + drop fields).
+     * An option changes by dropping the field and adding it back. Typesense then loses the default
+     * sorting field without any error, and has no value left to index for an unstored field.
+     *
+     * @param array<string, mixed> $live
+     * @param array<string, mixed> $liveField
+     */
+    private function isPatchable(string $name, array $live, array $liveField): bool
+    {
+        return $name !== ($live['default_sorting_field'] ?? '') && ($liveField['store'] ?? true) === true;
+    }
+
+    /**
+     * Apply a diff via PATCH (add + drop fields, drop + add to change the options of a field).
+     * Typesense accepts some changes without applying them: run the diff again to be sure.
      * Does nothing if the diff has no patchable changes or requires recreation.
      */
     public function applyDiff(SchemaDiff $diff): void
@@ -105,6 +126,17 @@ class SchemaDiffService
             $fields[] = ['name' => $fieldName, 'drop' => true];
         }
 
-        $this->client->updateCollection($diff->collectionName, $fields);
+        // A nested field goes after its parent, in another request: adding the parent back recreates its children.
+        $requests = [$fields];
+        foreach ($diff->fieldsToUpdate as $update) {
+            $depth = substr_count($update['name'], '.');
+            $requests[$depth][] = ['name' => $update['name'], 'drop' => true];
+            $requests[$depth][] = $update['field'];
+        }
+
+        ksort($requests);
+        foreach (array_filter($requests) as $request) {
+            $this->client->updateCollection($diff->collectionName, $request);
+        }
     }
 }
