@@ -224,6 +224,50 @@ class TypesenseServerTest extends TestCase
         $this->assertSame(self::COLLECTION, $union->hits[0]['collection']);
     }
 
+    public function testLongSearchGivesTheSameResultAsAShortOne(): void
+    {
+        $this->givenProducts();
+        $params = ['q' => 'laptop', 'query_by' => 'name', 'facet_by' => 'availability', 'per_page' => 1];
+
+        $short = $this->finder->search(self::COLLECTION, $params + ['filter_by' => 'id:[1,2]']);
+        $long = $this->finder->search(self::COLLECTION, $params + ['filter_by' => 'id:[' . implode(',', range(1, 3000)) . ']']);
+
+        $this->assertSame(2, $long->found);
+        $this->assertEquals($short->hits, $long->hits);
+        $this->assertEquals($short->facetCounts, $long->facetCounts);
+    }
+
+    /** Right below and above the limit: the switch must happen before Typesense refuses the request. */
+    public function testSearchAroundTheQueryStringLimit(): void
+    {
+        $this->givenProducts();
+
+        foreach (range(3998, 4002) as $length) {
+            $params = ['query_by' => 'name', 'q' => ''];
+            $params['q'] = str_repeat('a', $length - strlen(http_build_query($params)));
+            $this->assertSame(0, $this->client->search(self::COLLECTION, $params)['found'], "Length $length");
+        }
+    }
+
+    public function testLongSearchThrowsTheSameExceptionAsAShortOne(): void
+    {
+        $this->expectException(ObjectNotFound::class);
+
+        $this->client->search('bundle_test_missing', ['q' => '*', 'filter_by' => 'id:[' . implode(',', range(1, 3000)) . ']']);
+    }
+
+    public function testLongNaturalLanguageSearchReachesTheModel(): void
+    {
+        $this->givenProducts();
+
+        $result = $this->finder->naturalLanguageSearch(self::COLLECTION, 'laptop', 'missing', [
+            'query_by' => 'name',
+            'filter_by' => 'id:[' . implode(',', range(1, 3000)) . ']',
+        ]);
+
+        $this->assertStringContainsString('Model not found', (string) $result->llmError);
+    }
+
     public function testPresetOnCollection(): void
     {
         $this->givenProducts();

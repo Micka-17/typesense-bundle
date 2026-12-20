@@ -323,6 +323,8 @@ $result->tookMs     // int: query time
 $result->facetCounts // array of facet buckets
 ```
 
+Typesense refuses GET query strings over 4000 characters. Longer searches, such as a filter on many ids, are sent with a POST automatically, with the same result and the same errors.
+
 ### `searchAndPaginate(string $collection, array $params, int $page, int $perPage): Paginator`
 
 ```php
