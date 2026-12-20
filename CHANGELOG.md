@@ -1,10 +1,11 @@
 # Changelog
 
-## 2.2.0
+## 2.2.0 - 2026-12-20
 
 ### Added
 
 - `#[TypesenseIndexable(indexIf: 'method')]`: index only the entities for which the method returns `true`, and remove the others from the index (auto-update, Messenger, `#[TypesenseTouch]`, reindex).
+- `#[TypesenseField]` on a public method, for computed values. Two fields with the same name now throw a clear exception.
 - `TypesenseClient::deleteDocuments()`: delete several documents by id.
 - `schema:diff` compares every option of the fields, not only the type, and shows the live and generated values. `--apply` rebuilds the changed fields, then checks that Typesense applied the changes.
 

@@ -8,7 +8,7 @@ use Micka17\TypesenseBundle\Attribute\TypesenseField;
 use Micka17\TypesenseBundle\Attribute\TypesenseIndexable;
 use ReflectionClass;
 use ReflectionNamedType;
-use ReflectionProperty;
+use ReflectionMethod;
 
 class SchemaGenerator
 {
@@ -39,19 +39,16 @@ class SchemaGenerator
 
         $typesenseFields = [];
 
-        foreach ($reflectionClass->getProperties() as $property) {
-            if ($property->getName() === 'id') {
+        foreach (FieldReader::read($reflectionClass) as ['name' => $fieldName, 'member' => $member, 'attribute' => $fieldAttribute]) {
+            // Typesense always has its own "id" field.
+            if ($member->getName() === 'id' || ($member instanceof ReflectionMethod && $fieldName === 'id')) {
                 continue;
             }
 
-            $fieldAttribute = ($property->getAttributes(TypesenseField::class)[0] ?? null)?->newInstance();
-
-            if (!$fieldAttribute) {
-                continue;
-            }
-
-            $fieldName = $fieldAttribute->name ?? $property->getName();
-            $type = $this->determineFieldType($property, $fieldAttribute);
+            $type = $this->determineFieldType(
+                $member instanceof ReflectionMethod ? $member->getReturnType() : $member->getType(),
+                $fieldAttribute,
+            );
 
             $this->validateField($fieldName, $type, $fieldAttribute);
 
@@ -76,6 +73,14 @@ class SchemaGenerator
         }
 
         $finalFields = array_merge($typesenseFields, $indexableAttribute->nestedFields);
+
+        $duplicates = array_keys(array_filter(
+            array_count_values(array_column($finalFields, 'name')),
+            static fn(int $count) => $count > 1,
+        ));
+        if ($duplicates !== []) {
+            throw new \LogicException(sprintf("Several fields of '%s' have the same name: %s.", $entityClass, implode(', ', $duplicates)));
+        }
 
         $schema = [
             'name' => $indexableAttribute->collection,
@@ -259,7 +264,7 @@ class SchemaGenerator
 
     // --- Type detection ---
 
-    private function determineFieldType(ReflectionProperty $property, TypesenseField $attribute): string
+    private function determineFieldType(?\ReflectionType $declaredType, TypesenseField $attribute): string
     {
         // Auto-embed fields must be float[] — Typesense stores the generated vector.
         if ($attribute->embed !== null && $attribute->type === TypesenseField::AUTO_DETECT_TYPE) {
@@ -270,13 +275,11 @@ class SchemaGenerator
             return $attribute->type;
         }
 
-        $propertyType = $property->getType();
-
-        if (!$propertyType instanceof ReflectionNamedType) {
+        if (!$declaredType instanceof ReflectionNamedType) {
             return 'string';
         }
 
-        $typeName = $propertyType->getName();
+        $typeName = $declaredType->getName();
 
         // Must match what TypesenseNormalizer sends: a timestamp for dates, the backing value for enums.
         if (is_a($typeName, \DateTimeInterface::class, true)) {

@@ -233,7 +233,7 @@ Pour toute question ou problème, ouvrez une issue sur le repository GitHub du p
 Pour indexer une entité dans Typesense, vous devez utiliser deux attributs spéciaux :
 
 1. `#[TypesenseIndexable]` : pour configurer la collection
-2. `#[TypesenseField]` : pour configurer les champs à indexer
+2. `#[TypesenseField]` : pour configurer les champs à indexer, sur une propriété ou sur une méthode publique sans argument (valeur calculée)
 
 ### 1. Configuration de la Collection avec TypesenseIndexable
 
@@ -259,6 +259,7 @@ Les options disponibles pour `#[TypesenseIndexable]` sont :
 - `defaultSortingField`: Champ par défaut pour le tri (optionnel)
 - `enableNestedFields`: Activer les champs imbriqués (optionnel)
 - `nestedFields`: Liste des champs imbriqués à indexer (optionnel)
+- `indexIf`: Méthode publique sans argument retournant un `bool` ; si elle retourne `false`, le document est retiré de l'index (optionnel)
 
 ### 2. Configuration des Champs avec TypesenseField
 

@@ -8,6 +8,7 @@ use Doctrine\Common\Collections\Collection;
 use Micka17\TypesenseBundle\Attribute\TypesenseField;
 use Micka17\TypesenseBundle\Attribute\TypesenseIndexable;
 use ReflectionClass;
+use ReflectionMethod;
 use ReflectionProperty;
 
 class TypesenseNormalizer
@@ -40,19 +41,13 @@ class TypesenseNormalizer
             }
 
             $documentData = [];
-            foreach ($reflectionClass->getProperties() as $property) {
-                $fieldAttribute = ($property->getAttributes(TypesenseField::class)[0] ?? null)?->newInstance();
-                if (!$fieldAttribute) {
-                    continue;
-                }
-
+            foreach (FieldReader::read($reflectionClass) as ['name' => $fieldName, 'member' => $member, 'attribute' => $fieldAttribute]) {
                 // Auto-embed fields: Typesense generates the vector server-side — do not send the field.
                 if ($fieldAttribute->embed !== null) {
                     continue;
                 }
 
-                $fieldName = $fieldAttribute->name ?? $property->getName();
-                $value = $this->getValue($entity, $property, $fieldAttribute);
+                $value = $this->getValue($entity, $member, $fieldAttribute);
                 $nestedConfig = $nestedConfigMap[$fieldName] ?? null;
 
                 $documentData[$fieldName] = $this->formatValue($value, $fieldAttribute, $nestedConfig);
@@ -116,13 +111,17 @@ class TypesenseNormalizer
 
     // --- Value extraction ---
 
-    private function getValue(object $entity, ReflectionProperty $property, TypesenseField $attribute): mixed
+    private function getValue(object $entity, ReflectionProperty|ReflectionMethod $member, TypesenseField $attribute): mixed
     {
+        if ($member instanceof ReflectionMethod) {
+            return $member->invoke($entity);
+        }
+
         if ($attribute->getter !== null && method_exists($entity, $attribute->getter)) {
             return $entity->{$attribute->getter}();
         }
 
-        return $property->getValue($entity);
+        return $member->getValue($entity);
     }
 
     // --- Value formatting ---
@@ -236,27 +235,20 @@ class TypesenseNormalizer
 
     private function hasTypesenseFields(object $object): bool
     {
-        $rc = new ReflectionClass($object);
-        return array_any(
-            $rc->getProperties(),
-            static fn(ReflectionProperty $p) => $p->getAttributes(TypesenseField::class) !== [],
-        );
+        return FieldReader::read(new ReflectionClass($object)) !== [];
     }
 
     /** @return array<string, mixed> */
     private function normalizeObjectWithAttributes(object $object): array
     {
-        $rc = new ReflectionClass($object);
         $data = [];
 
-        foreach ($rc->getProperties() as $property) {
-            $fa = ($property->getAttributes(TypesenseField::class)[0] ?? null)?->newInstance();
-            if (!$fa || $fa->embed !== null) {
+        foreach (FieldReader::read(new ReflectionClass($object)) as ['name' => $fieldName, 'member' => $member, 'attribute' => $fa]) {
+            if ($fa->embed !== null) {
                 continue;
             }
 
-            $fieldName = $fa->name ?? $property->getName();
-            $value = $this->getValue($object, $property, $fa);
+            $value = $this->getValue($object, $member, $fa);
             $data[$fieldName] = $this->formatValue($value, $fa, null);
         }
 

@@ -49,6 +49,16 @@ class Product
         $this->reviews = new ArrayCollection();
     }
 
+    #[TypesenseField(sort: true, optional: true)]
+    public function getAverageRating(): ?float
+    {
+        if ($this->reviews->isEmpty()) {
+            return null;
+        }
+
+        return array_sum($this->reviews->map(static fn(Review $review) => $review->rating)->toArray()) / count($this->reviews);
+    }
+
     public function isVisible(): bool
     {
         return $this->visible;

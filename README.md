@@ -250,7 +250,7 @@ When it returns `false`, the document is not indexed; if it already was, it is r
 
 ### `#[TypesenseField]`
 
-Applied on entity properties. Maps a property to a Typesense field.
+Applied on entity properties, or on public methods for computed values. Maps them to a Typesense field.
 
 | Parameter          | Type     | Default | Description                                        |
 |--------------------|----------|---------|----------------------------------------------------|
@@ -292,6 +292,23 @@ private string $brandId;
 #[TypesenseField(type: 'string[]', getter: 'getTagNames')]
 private Collection $tags;
 ```
+
+#### Computed values
+
+On a public method without argument, the type comes from the return type, and the name from the method: `getPrice()`, `isVisible()` and `hasStock()` give `price`, `visible` and `stock`. Use `name` for another one.
+
+```php
+#[TypesenseField(sort: true, optional: true)]
+public function getAverageRating(): ?float
+{
+    // ...
+}
+```
+
+- Two fields with the same name throw an exception when the schema is generated.
+- `getter` is different: it stays on a property, and only changes how its value is read.
+- With `normalizerMethod`, the document comes from that method alone: the attribute only adds the field to the schema, so return its value there too.
+- A value computed from a related entity needs `#[TypesenseTouch]` on that entity.
 
 ### `#[TypesenseTouch]`
 
@@ -739,6 +756,15 @@ php bin/console micka17:typesense:doctor
 | [Search parameters reference](docs/reference/search-parameters.md) | All Typesense search parameters including V30+ additions |
 
 ---
+
+## Upgrading to 2.2
+
+Nothing changes in the API. Two fixes can show up in `micka17:typesense:schema:diff`, so run it after upgrading:
+
+- It now compares every option of the fields and may report old differences.
+- `truncate` now takes effect: before, Typesense ignored it.
+
+Then `--apply`, or recreate the collection if the command asks for it.
 
 ## Upgrading to 2.1
 

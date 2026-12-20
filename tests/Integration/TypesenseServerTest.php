@@ -67,7 +67,7 @@ class TypesenseServerTest extends TestCase
         new SchemaTool($this->em)->createSchema($this->em->getMetadataFactory()->getAllMetadata());
     }
 
-    private function runCommand(string $name, string ...$arguments): string
+    private function runCommand(string $name, string|bool ...$arguments): string
     {
         $application = new Application($this->kernel);
         $application->setAutoExit(false);
@@ -138,6 +138,34 @@ class TypesenseServerTest extends TestCase
         $product->reviews->add(new Review($product, 5));
         $this->em->flush();
         $this->assertFalse($this->client->documentExists(self::COLLECTION, '1'));
+    }
+
+    public function testSchemaDiffCommandShowsAndAppliesAnOptionChange(): void
+    {
+        $this->givenProducts();
+        $this->client->updateCollection(self::COLLECTION, [
+            ['name' => 'availability', 'drop' => true],
+            ['name' => 'availability', 'type' => 'string', 'facet' => false],
+        ]);
+
+        $output = $this->runCommand('micka17:typesense:schema:diff', ...['entity' => Product::class, '--apply' => true]);
+
+        $this->assertMatchesRegularExpression('/availability\s+facet\s+false\s+true/', $output);
+        $this->assertStringContainsString('1 field(s) rebuilt', $output);
+        $this->assertNotEmpty($this->finder->search(self::COLLECTION, ['q' => '*', 'facet_by' => 'availability'])->facetCounts);
+    }
+
+    public function testComputedFieldFollowsTheChildren(): void
+    {
+        $product = new Product('Laptop', 1);
+        $product->reviews->add(new Review($product, 5));
+        $this->em->persist($product);
+        $this->em->flush();
+        $this->assertSame(1, $this->finder->search(self::COLLECTION, ['q' => '*', 'filter_by' => 'averageRating:=5'])->found);
+
+        $product->reviews->add(new Review($product, 2));
+        $this->em->flush();
+        $this->assertSame(1, $this->finder->search(self::COLLECTION, ['q' => '*', 'filter_by' => 'averageRating:=3.5', 'sort_by' => 'averageRating:desc'])->found);
     }
 
     public function testMessengerHandlerFollowsVisibility(): void
