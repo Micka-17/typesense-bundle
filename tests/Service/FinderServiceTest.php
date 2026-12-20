@@ -80,6 +80,19 @@ class FinderServiceTest extends TestCase
         $this->assertSame([], $this->finder->multiSearch(['searches' => []]));
     }
 
+    public function testMultiSearchSendsCommonParamsAsQueryParameters(): void
+    {
+        $this->client->expects($this->once())
+            ->method('multiSearch')
+            ->with(['searches' => [['collection' => 'products']]], ['per_page' => 5])
+            ->willReturn(['results' => []]);
+
+        $this->finder->multiSearch([
+            'searches' => [['collection' => 'products']],
+            'common_search_params' => ['per_page' => 5],
+        ]);
+    }
+
     // --- searchAndPaginate ---
 
     public function testSearchAndPaginateReturnsPaginator(): void
@@ -122,6 +135,23 @@ class FinderServiceTest extends TestCase
         $this->assertSame(5, $result->found);
     }
 
+    public function testSearchWithPresetUnwrapsMultiSearchResponse(): void
+    {
+        $this->client->method('searchWithPreset')->willReturn(['results' => [['found' => 5, 'hits' => []]]]);
+
+        $this->assertSame(5, $this->finder->searchWithPreset('default-search')->found);
+    }
+
+    public function testSearchWithPresetOnCollection(): void
+    {
+        $this->client->expects($this->once())
+            ->method('search')
+            ->with('products', ['preset' => 'default-search', 'q' => 'laptop'])
+            ->willReturn(['found' => 2, 'hits' => []]);
+
+        $this->assertSame(2, $this->finder->searchWithPreset('default-search', ['q' => 'laptop'], 'products')->found);
+    }
+
     public function testSearchWithPresetReturnsEmptyResultOnException(): void
     {
         $this->client->method('searchWithPreset')->willThrowException(new \RuntimeException());
@@ -137,10 +167,10 @@ class FinderServiceTest extends TestCase
         $this->client->expects($this->once())
             ->method('multiSearch')
             ->with(
-                $this->callback(static fn(array $req) => isset($req['searches'])),
-                ['union' => 'true'],
+                $this->callback(static fn(array $req) => $req['union'] === true && count($req['searches']) === 2),
+                [],
             )
-            ->willReturn(['results' => [['found' => 10, 'hits' => []]]]);
+            ->willReturn(['found' => 10, 'hits' => []]);
 
         $result = $this->finder->unionSearch([
             ['collection' => 'books', 'q' => 'harry'],
@@ -155,13 +185,10 @@ class FinderServiceTest extends TestCase
         $this->client->expects($this->once())
             ->method('multiSearch')
             ->with(
-                $this->callback(static fn(array $req) =>
-                    isset($req['common_search_params']['per_page'])
-                    && $req['common_search_params']['per_page'] === 20
-                ),
-                ['union' => 'true'],
+                ['union' => true, 'searches' => [['collection' => 'books', 'q' => '*']]],
+                ['per_page' => 20],
             )
-            ->willReturn(['results' => [['found' => 0, 'hits' => []]]]);
+            ->willReturn(['found' => 0, 'hits' => []]);
 
         $this->finder->unionSearch(
             [['collection' => 'books', 'q' => '*']],
@@ -184,15 +211,15 @@ class FinderServiceTest extends TestCase
         $this->client->expects($this->once())
             ->method('search')
             ->with('products', $this->callback(
-                static fn(array $p) => $p['mmr_lambda'] === 0.3 && $p['mmr_embedding_field'] === 'embedding',
+                static fn(array $p) => $p['diversity_lambda'] === 0.3 && $p['curation_tags'] === 'diverse',
             ))
             ->willReturn(['found' => 0, 'hits' => []]);
 
         $this->finder->searchWithDiversification(
             'products',
-            ['q' => 'laptop', 'vector_query' => 'embedding:([…])'],
+            ['q' => 'laptop'],
             mmrLambda: 0.3,
-            mmrEmbeddingField: 'embedding',
+            curationTags: 'diverse',
         );
     }
 
@@ -200,7 +227,7 @@ class FinderServiceTest extends TestCase
     {
         $this->client->expects($this->once())
             ->method('search')
-            ->with('products', $this->callback(static fn(array $p) => $p['mmr_lambda'] === 0.5))
+            ->with('products', $this->callback(static fn(array $p) => $p['diversity_lambda'] === 0.5))
             ->willReturn(['found' => 0, 'hits' => []]);
 
         $this->finder->searchWithDiversification('products', ['q' => '*']);
@@ -237,6 +264,16 @@ class FinderServiceTest extends TestCase
         $this->finder->conversationalSearch('products', ['q' => 'follow-up'], 'gpt4-model', 'conv-123');
     }
 
+    public function testConversationalSearchExposesTheFailure(): void
+    {
+        $this->client->method('search')->willThrowException(new \RuntimeException('timeout'));
+
+        $result = $this->finder->conversationalSearch('products', ['q' => 'x'], 'gpt4-model');
+
+        $this->assertSame('timeout', $result->llmError);
+        $this->assertNull($result->conversationAnswer);
+    }
+
     // --- naturalLanguageSearch ---
 
     public function testNaturalLanguageSearchInjectsNlParams(): void
@@ -244,9 +281,9 @@ class FinderServiceTest extends TestCase
         $this->client->expects($this->once())
             ->method('search')
             ->with('products', $this->callback(static fn(array $p) =>
-                $p['natural_language_query'] === 'laptops under 1000 euros'
-                && $p['nl_search_model_id'] === 'products-nl'
-                && $p['q'] === '*'
+                $p['q'] === 'laptops under 1000 euros'
+                && $p['nl_query'] === true
+                && $p['nl_model_id'] === 'products-nl'
             ))
             ->willReturn(['found' => 0, 'hits' => []]);
 
@@ -255,6 +292,21 @@ class FinderServiceTest extends TestCase
             'laptops under 1000 euros',
             'products-nl',
         );
+    }
+
+    public function testNaturalLanguageSearchExposesAndTracksLlmFailure(): void
+    {
+        $this->client->method('search')->willReturn([
+            'found' => 2,
+            'hits' => [],
+            'parsed_nl_query' => ['error' => 'Model not found', 'generated_params' => []],
+        ]);
+        $this->tracker->expects($this->once())->method('trackError');
+
+        $result = $this->finder->naturalLanguageSearch('products', 'cheap laptops', 'nope');
+
+        $this->assertSame('Model not found', $result->llmError);
+        $this->assertSame(2, $result->found);
     }
 
     public function testNaturalLanguageSearchMergesExtraParams(): void

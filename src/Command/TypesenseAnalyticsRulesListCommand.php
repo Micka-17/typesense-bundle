@@ -45,8 +45,8 @@ class TypesenseAnalyticsRulesListCommand extends Command
             array_map(static fn(array $r) => [
                 $r['name'] ?? '—',
                 $r['type'] ?? '—',
-                $r['params']['source']['collections'][0] ?? '—',
-                $r['params']['destination']['collection'] ?? '—',
+                $r['collection'] ?? '—',
+                $r['params']['destination_collection'] ?? '—',
             ], $rules),
         );
 

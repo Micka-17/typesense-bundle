@@ -16,7 +16,8 @@ class AnalyticsManager
     {
         $results = [];
         foreach ($this->normalizeRules($rules) as $name => $rule) {
-            $results[$name] = $this->client->createAnalyticsRules([$rule]);
+            // PUT creates or updates; POST answers 200 with an "already exists" error and changes nothing.
+            $results[$name] = $this->client->updateAnalyticsRule($rule['name'], $rule);
         }
 
         return $results;

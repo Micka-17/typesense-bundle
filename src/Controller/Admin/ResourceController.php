@@ -56,17 +56,17 @@ class ResourceController extends AbstractController
             'synonym-sets' => [
                 'label'   => 'Synonym Sets',
                 'icon'    => 'bi-arrow-left-right',
-                'idKey'   => 'id',
-                'columns' => ['ID' => 'id', 'Synonymes' => '_synonyms_count'],
-                'list'    => fn() => $this->synonymSetManager->listSynonymSets()['synonym_sets'] ?? [],
+                'idKey'   => 'name',
+                'columns' => ['Nom' => 'name', 'Synonymes' => '_synonyms_count'],
+                'list'    => fn() => $this->synonymSetManager->listSynonymSets(),
                 'delete'  => fn(string $id) => $this->synonymSetManager->deleteSynonymSet($id),
             ],
             'curation-sets' => [
                 'label'   => 'Curation Sets',
                 'icon'    => 'bi-funnel',
-                'idKey'   => 'id',
-                'columns' => ['ID' => 'id', 'Type' => 'type'],
-                'list'    => fn() => $this->curationSetManager->listCurationSets()['curation_sets'] ?? [],
+                'idKey'   => 'name',
+                'columns' => ['Nom' => 'name'],
+                'list'    => fn() => $this->curationSetManager->listCurationSets(),
                 'delete'  => fn(string $id) => $this->curationSetManager->deleteCurationSet($id),
             ],
             'stemming' => [
@@ -74,7 +74,7 @@ class ResourceController extends AbstractController
                 'icon'    => 'bi-tree',
                 'idKey'   => 'id',
                 'columns' => ['ID' => 'id'],
-                'list'    => fn() => $this->stemmingManager->listDictionaries()['dictionaries'] ?? [],
+                'list'    => fn() => array_map(static fn(string $id) => ['id' => $id], $this->stemmingManager->listDictionaries()['dictionaries'] ?? []),
                 'delete'  => fn(string $id) => $this->stemmingManager->deleteDictionary($id),
             ],
             'analytics' => [
@@ -82,7 +82,7 @@ class ResourceController extends AbstractController
                 'icon'    => 'bi-bar-chart-line',
                 'idKey'   => 'name',
                 'columns' => ['Nom' => 'name', 'Type' => 'type'],
-                'list'    => fn() => $this->analyticsManager->listRules()['rules'] ?? [],
+                'list'    => fn() => $this->analyticsManager->listRules(),
                 'delete'  => fn(string $id) => $this->analyticsManager->deleteRule($id),
             ],
             'nl-search-models' => [
@@ -90,7 +90,7 @@ class ResourceController extends AbstractController
                 'icon'    => 'bi-translate',
                 'idKey'   => 'id',
                 'columns' => ['ID' => 'id', 'Modèle' => 'model_name'],
-                'list'    => fn() => $this->nlSearchManager->listModels()['models'] ?? [],
+                'list'    => fn() => $this->nlSearchManager->listModels(),
                 'delete'  => fn(string $id) => $this->nlSearchManager->deleteModel($id),
             ],
             'conversations' => [
@@ -98,7 +98,7 @@ class ResourceController extends AbstractController
                 'icon'    => 'bi-chat-dots',
                 'idKey'   => 'id',
                 'columns' => ['ID' => 'id', 'Modèle' => 'model_name'],
-                'list'    => fn() => $this->conversationManager->listModels()['models'] ?? [],
+                'list'    => fn() => $this->conversationManager->listModels(),
                 'delete'  => fn(string $id) => $this->conversationManager->deleteModel($id),
             ],
             'aliases' => [

@@ -63,6 +63,11 @@ class SchemaGenerator
                 $this->buildAdvancedFieldOptions($fieldAttribute),
             );
 
+            // Typesense rejects a default sorting field declared with "sort": false.
+            if ($fieldName === $indexableAttribute->defaultSortingField) {
+                $field['sort'] = true;
+            }
+
             $typesenseFields[] = $field;
         }
 
@@ -267,7 +272,18 @@ class SchemaGenerator
             return 'string';
         }
 
-        return match ($propertyType->getName()) {
+        $typeName = $propertyType->getName();
+
+        // Must match what TypesenseNormalizer sends: a timestamp for dates, the backing value for enums.
+        if (is_a($typeName, \DateTimeInterface::class, true)) {
+            return 'int64';
+        }
+
+        if (is_a($typeName, \BackedEnum::class, true)) {
+            return (string) new \ReflectionEnum($typeName)->getBackingType() === 'int' ? 'int32' : 'string';
+        }
+
+        return match ($typeName) {
             'string' => 'string',
             'int' => 'int32',
             'float' => 'float',

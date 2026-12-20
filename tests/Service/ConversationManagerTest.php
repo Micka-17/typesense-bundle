@@ -6,8 +6,11 @@ namespace Micka17\TypesenseBundle\Tests\Service;
 
 use Micka17\TypesenseBundle\Service\ConversationManager;
 use Micka17\TypesenseBundle\Service\TypesenseClient;
+use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\TestCase;
+use Typesense\Exceptions\ObjectAlreadyExists;
 
+#[AllowMockObjectsWithoutExpectations]
 class ConversationManagerTest extends TestCase
 {
     private TypesenseClient $client;
@@ -23,7 +26,7 @@ class ConversationManagerTest extends TestCase
     {
         $this->client->expects($this->once())
             ->method('createConversationModel')
-            ->with(['model_name' => 'openai/gpt-4o', 'id' => 'support-bot'])
+            ->with(['model_name' => 'openai/gpt-4o', 'id' => 'support-bot', 'max_bytes' => 16384, 'history_collection' => 'conversation_store'])
             ->willReturn(['id' => 'support-bot']);
 
         $result = $this->manager->applyConfiguredModels([
@@ -37,12 +40,36 @@ class ConversationManagerTest extends TestCase
     {
         $this->client->expects($this->once())
             ->method('createConversationModel')
-            ->with(['model_name' => 'openai/gpt-4o', 'id' => 'explicit-id'])
+            ->with(['model_name' => 'openai/gpt-4o', 'id' => 'explicit-id', 'max_bytes' => 16384, 'history_collection' => 'conversation_store'])
             ->willReturn(['id' => 'explicit-id']);
 
         $this->manager->applyConfiguredModels([
             'key' => ['model_name' => 'openai/gpt-4o', 'id' => 'explicit-id'],
         ]);
+    }
+
+    public function testApplyCreatesMissingHistoryCollection(): void
+    {
+        $this->client->method('collectionExists')->willReturn(false);
+        $this->client->expects($this->once())
+            ->method('createCollection')
+            ->with($this->callback(static fn(array $schema) => $schema['name'] === 'my_history'
+                && array_column($schema['fields'], 'name') === ['conversation_id', 'model_id', 'timestamp', 'role', 'message']))
+            ->willReturn([]);
+
+        $this->manager->applyConfiguredModels(['bot' => ['model_name' => 'openai/gpt-4o', 'history_collection' => 'my_history']]);
+    }
+
+    public function testApplyUpdatesExistingModel(): void
+    {
+        $this->client->method('collectionExists')->willReturn(true);
+        $this->client->method('createConversationModel')->willThrowException(new ObjectAlreadyExists());
+        $this->client->expects($this->once())
+            ->method('updateConversationModel')
+            ->with('bot', ['model_name' => 'openai/gpt-4o', 'max_bytes' => 16384, 'history_collection' => 'conversation_store'])
+            ->willReturn(['id' => 'bot']);
+
+        $this->manager->applyConfiguredModels(['bot' => ['model_name' => 'openai/gpt-4o']]);
     }
 
     public function testListModels(): void

@@ -3,6 +3,7 @@
 namespace Micka17\TypesenseBundle\Tests\Service;
 
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\Mapping\ClassMetadata;
 use Doctrine\ORM\EntityRepository;
 use Micka17\TypesenseBundle\Service\SchemaGenerator;
 use Micka17\TypesenseBundle\Service\TypesenseClient;
@@ -31,6 +32,9 @@ class TypesenseManagerTest extends TestCase
     {
         $this->clientMock = $this->createMock(TypesenseClient::class);
         $this->emMock = $this->createMock(EntityManagerInterface::class);
+        $metadata = $this->createMock(ClassMetadata::class);
+        $metadata->method('getIdentifierFieldNames')->willReturn(['id']);
+        $this->emMock->method('getClassMetadata')->willReturn($metadata);
         $this->schemaGeneratorMock = $this->createMock(SchemaGenerator::class);
         $this->normalizerMock = $this->createMock(TypesenseNormalizer::class);
         $this->errorTrackerMock = $this->createMock(TypesenseErrorTracker::class);
@@ -129,7 +133,7 @@ class TypesenseManagerTest extends TestCase
 
         $repositoryMock = $this->createMock(EntityRepository::class);
         $repositoryMock->expects($this->once())->method('count')->with([])->willReturn(1);
-        $repositoryMock->expects($this->once())->method('findBy')->with([], null, 1000, 0)->willReturn([$entity]);
+        $repositoryMock->expects($this->once())->method('findBy')->with([], ['id' => 'ASC'], 1000, 0)->willReturn([$entity]);
         $this->emMock->expects($this->once())->method('getRepository')->with('stdClass')->willReturn($repositoryMock);
 
         $this->normalizerMock->expects($this->once())->method('normalize')->with($entity)->willReturn(['document' => ['id' => 1, 'field' => 'value']]);
@@ -156,7 +160,7 @@ class TypesenseManagerTest extends TestCase
 
         $repositoryMock = $this->createMock(EntityRepository::class);
         $repositoryMock->expects($this->once())->method('count')->with([])->willReturn(2);
-        $repositoryMock->expects($this->once())->method('findBy')->with([], null, 1000, 0)->willReturn($entities);
+        $repositoryMock->expects($this->once())->method('findBy')->with([], ['id' => 'ASC'], 1000, 0)->willReturn($entities);
         $this->emMock->method('getRepository')->willReturn($repositoryMock);
 
         $this->normalizerMock->method('normalize')->willReturn(['document' => ['id' => 1]]);
@@ -192,7 +196,7 @@ class TypesenseManagerTest extends TestCase
 
         $repositoryMock = $this->createMock(EntityRepository::class);
         $repositoryMock->expects($this->once())->method('count')->with([])->willReturn(1);
-        $repositoryMock->expects($this->once())->method('findBy')->with([], null, 1000, 0)->willReturn([new \stdClass()]);
+        $repositoryMock->expects($this->once())->method('findBy')->with([], ['id' => 'ASC'], 1000, 0)->willReturn([new \stdClass()]);
         $this->emMock->method('getRepository')->willReturn($repositoryMock);
 
         $this->normalizerMock->method('normalize')->willReturn(null);
@@ -238,8 +242,8 @@ class TypesenseManagerTest extends TestCase
         $repositoryMock->expects($this->once())->method('count')->with([])->willReturn(3);
         $repositoryMock->method('findBy')
             ->willReturnMap([
-                [[], null, 2, 0, [new \stdClass(), new \stdClass()]],
-                [[], null, 2, 2, [new \stdClass()]],
+                [[], ['id' => 'ASC'], 2, 0, [new \stdClass(), new \stdClass()]],
+                [[], ['id' => 'ASC'], 2, 2, [new \stdClass()]],
             ]);
         $this->emMock->method('getRepository')->willReturn($repositoryMock);
 

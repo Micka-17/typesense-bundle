@@ -26,7 +26,7 @@ class ReindexCommand extends Command
         $this
             ->addArgument('entity', InputArgument::REQUIRED, 'FQCN of the entity to reindex (e.g. App\\Entity\\Product).')
             ->addOption('create-collection', null, InputOption::VALUE_NONE, 'Create the collection before indexing.')
-            ->addOption('reindex', null, InputOption::VALUE_NONE, 'Index all documents.')
+            ->addOption('reindex', null, InputOption::VALUE_NONE, 'Index all documents (default when no option is given).')
             ->addOption('batch-size', null, InputOption::VALUE_REQUIRED, 'Number of entities per batch.', 1000);
     }
 
@@ -40,9 +40,8 @@ class ReindexCommand extends Command
         $doReindex   = (bool) $input->getOption('reindex');
         $batchSize   = (int) $input->getOption('batch-size');
 
-        if (!$doCreate && !$doReindex) {
-            $io->warning('Aucune action spécifiée. Utilisez --create-collection ou --reindex.');
-            return Command::INVALID;
+        if (!$doCreate) {
+            $doReindex = true;
         }
 
         if ($batchSize < 1) {

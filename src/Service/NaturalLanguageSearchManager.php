@@ -4,11 +4,18 @@ declare(strict_types=1);
 
 namespace Micka17\TypesenseBundle\Service;
 
+use Typesense\Exceptions\ObjectAlreadyExists;
+
 class NaturalLanguageSearchManager
 {
+    /** Required by Typesense at model creation. */
+    private const DEFAULT_MAX_BYTES = 16000;
+
     public function __construct(private readonly TypesenseClient $client) {}
 
     /**
+     * Creates the configured models, or updates those that already exist.
+     *
      * @param array<string, array<string, mixed>> $models
      * @return array<string, mixed>
      */
@@ -17,7 +24,13 @@ class NaturalLanguageSearchManager
         $results = [];
         foreach ($models as $id => $config) {
             $config['id'] ??= (string) $id;
-            $results[$id] = $this->client->createNlSearchModel($config);
+            $config['max_bytes'] ??= self::DEFAULT_MAX_BYTES;
+
+            try {
+                $results[$id] = $this->client->createNlSearchModel($config);
+            } catch (ObjectAlreadyExists) {
+                $results[$id] = $this->client->updateNlSearchModel($config['id'], array_diff_key($config, ['id' => true]));
+            }
         }
 
         return $results;

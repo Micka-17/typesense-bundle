@@ -83,6 +83,7 @@ class TypesenseManager
         /** @var \Doctrine\ORM\EntityRepository<object> $repo */
         $repo = $this->em->getRepository($entityClass);
         $totalCount = $repo->count([]);
+        $orderBy = array_fill_keys($this->em->getClassMetadata($entityClass)->getIdentifierFieldNames(), 'ASC');
 
         if ($totalCount === 0) {
             $io?->warning("Aucun document trouvé pour l'entité '$entityClass'.");
@@ -99,7 +100,8 @@ class TypesenseManager
         try {
             while ($offset < $totalCount) {
                 /** @var list<object> $batch */
-                $batch = $repo->findBy([], null, $batchSize, $offset);
+                // Without an order, the database may return a row twice and skip another between two pages.
+                $batch = $repo->findBy([], $orderBy, $batchSize, $offset);
 
                 if ($batch === []) {
                     break;

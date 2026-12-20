@@ -4,16 +4,24 @@ declare(strict_types=1);
 
 namespace Micka17\TypesenseBundle\Service;
 
+use Symfony\Component\HttpClient\HttpClient;
+use Symfony\Component\HttpClient\Psr18Client;
+use Typesense\ApiCall;
 use Typesense\Client;
 use Typesense\Exceptions\ObjectNotFound;
+use Typesense\Exceptions\TypesenseClientError;
 
 class TypesenseClient
 {
     private readonly Client $client;
+    /** Same nodes, but with the LLM timeout and no retry: an LLM call is slow and billed. */
+    private readonly Client $llmClient;
     private readonly bool $clusterEnabled;
 
     /**
      * @param array<int, array<string, mixed>> $nodes
+     * @param float $timeout    Seconds without any response before a request is given up.
+     * @param float $llmTimeout Same limit for requests where Typesense calls an LLM.
      */
     public function __construct(
         string $apiKey,
@@ -21,8 +29,12 @@ class TypesenseClient
         string $readPreference = 'leader_only',
         int $consistencyLevel = 1,
         bool $clusterEnabled = false,
+        float $timeout = 60.0,
+        int $numRetries = 3,
+        float $retryInterval = 1.0,
+        float $llmTimeout = 60.0,
     ) {
-        $this->client = new Client([
+        $config = [
             'api_key' => $apiKey,
             'nodes' => array_map(static fn(array $node) => [
                 'host' => $node['host'],
@@ -30,9 +42,18 @@ class TypesenseClient
                 'protocol' => $node['protocol'],
                 'role' => $node['role'],
             ], $nodes),
-            'connection_timeout_seconds' => 2,
             'read_preference' => $readPreference,
             'consistency_level' => $consistencyLevel,
+            'retry_interval_seconds' => $retryInterval,
+        ];
+        // typesense-php ignores connection_timeout_seconds: the timeout must be set on the HTTP client.
+        $this->client = new Client($config + [
+            'num_retries' => $numRetries,
+            'client' => new Psr18Client(HttpClient::create(['timeout' => $timeout])),
+        ]);
+        $this->llmClient = new Client($config + [
+            'num_retries' => 0,
+            'client' => new Psr18Client(HttpClient::create(['timeout' => $llmTimeout])),
         ]);
         $this->clusterEnabled = $clusterEnabled;
     }
@@ -121,11 +142,17 @@ class TypesenseClient
     }
 
     /**
+     * Deleting a document that is already gone is not an error.
+     *
      * @return array<string, mixed>
      */
     public function deleteDocument(string $collectionName, string $documentId): array
     {
-        return $this->client->collections[$collectionName]->documents[$documentId]->delete();
+        try {
+            return $this->client->collections[$collectionName]->documents[$documentId]->delete();
+        } catch (ObjectNotFound) {
+            return ['id' => $documentId];
+        }
     }
 
     /**
@@ -163,7 +190,9 @@ class TypesenseClient
      */
     public function search(string $collectionName, array $searchParameters): array
     {
-        return $this->client->collections[$collectionName]->documents->search($searchParameters);
+        $client = $this->usesLlm($searchParameters) ? $this->llmClient : $this->client;
+
+        return $client->collections[$collectionName]->documents->search($searchParameters);
     }
 
     /**
@@ -173,7 +202,10 @@ class TypesenseClient
      */
     public function multiSearch(array $searchRequests, array $queryParameters = []): array
     {
-        return $this->client->multiSearch->perform($searchRequests, $queryParameters);
+        $usesLlm = $this->usesLlm($queryParameters)
+            || array_any($searchRequests['searches'] ?? [], fn(array $search) => $this->usesLlm($search));
+
+        return ($usesLlm ? $this->llmClient : $this->client)->multiSearch->perform($searchRequests, $queryParameters);
     }
 
     // Synonym Sets
@@ -299,12 +331,15 @@ class TypesenseClient
     }
 
     /**
+     * Runs a preset that stores a full multi-search ("searches" key).
+     * $extraParams are common parameters, applied to every search of the preset.
+     *
      * @param array<string, mixed> $extraParams
-     * @return array<string, mixed>|string
+     * @return array<string, mixed>
      */
-    public function searchWithPreset(string $name, array $extraParams = []): array|string
+    public function searchWithPreset(string $name, array $extraParams = []): array
     {
-        return $this->client->presets->searchWithPreset($name);
+        return $this->multiSearch([], ['preset' => $name] + $extraParams);
     }
 
     // Stemming
@@ -339,7 +374,8 @@ class TypesenseClient
      */
     public function deleteStemmingDictionary(string $name): array
     {
-        return $this->client->stemming->dictionaries()[$name]->delete();
+        // typesense-php has no delete() on StemmingDictionary.
+        return $this->apiCall()->delete('/stemming/dictionaries/' . rawurlencode($name));
     }
 
     // Analytics
@@ -397,7 +433,7 @@ class TypesenseClient
      */
     public function createNlSearchModel(array $config): array
     {
-        return $this->client->nlSearchModels->create($config);
+        return $this->llmClient->nlSearchModels->create($config);
     }
 
     /** @return array<string, mixed> */
@@ -418,7 +454,7 @@ class TypesenseClient
      */
     public function updateNlSearchModel(string $id, array $config): array
     {
-        return $this->client->nlSearchModels[$id]->update($config);
+        return $this->llmClient->nlSearchModels[$id]->update($config);
     }
 
     /** @return array<string, mixed> */
@@ -435,7 +471,7 @@ class TypesenseClient
      */
     public function createConversationModel(array $config): array
     {
-        return $this->client->conversations->getModels()->create($config);
+        return $this->llmClient->conversations->getModels()->create($config);
     }
 
     /** @return array<string, mixed> */
@@ -456,7 +492,7 @@ class TypesenseClient
      */
     public function updateConversationModel(string $id, array $config): array
     {
-        return $this->client->conversations->getModels()[$id]->update($config);
+        return $this->llmClient->conversations->getModels()[$id]->update($config);
     }
 
     /** @return array<string, mixed> */
@@ -524,18 +560,13 @@ class TypesenseClient
 
     /**
      * Dynamically update Typesense server configuration (e.g. cache-num-entries).
-     * Uses reflection to reach the private ApiCall since typesense-php has no dedicated Config class.
      * @param array<string, int|string|bool> $params  e.g. ['cache-num-entries' => 1000]
      * @return array<string, mixed>
      */
     public function updateConfig(array $params): array
     {
-        $reflection = new \ReflectionProperty(Client::class, 'apiCall');
-        /** @var \Typesense\ApiCall $apiCall */
-        $apiCall = $reflection->getValue($this->client);
-
         /** @var array<string, mixed> $result */
-        $result = $apiCall->post('/config', $params);
+        $result = $this->apiCall()->post('/config', $params);
 
         return $result;
     }
@@ -562,6 +593,22 @@ class TypesenseClient
         return $this->clusterEnabled;
     }
 
+    /** Reaches the private ApiCall, for the endpoints that typesense-php does not cover. */
+    private function apiCall(): ApiCall
+    {
+        /** @var ApiCall $apiCall */
+        $apiCall = new \ReflectionProperty(Client::class, 'apiCall')->getValue($this->client);
+
+        return $apiCall;
+    }
+
+    /** @param array<string, mixed> $params */
+    private function usesLlm(array $params): bool
+    {
+        return filter_var($params['nl_query'] ?? false, FILTER_VALIDATE_BOOL)
+            || filter_var($params['conversation'] ?? false, FILTER_VALIDATE_BOOL);
+    }
+
     /** @return array<string, mixed> */
     private function withRetry(callable $fn): array
     {
@@ -570,7 +617,9 @@ class TypesenseClient
             try {
                 return $fn();
             } catch (\Exception $e) {
-                if ($i === 2) {
+                // A 4xx answer will not change: the collection already exists, the schema is invalid…
+                $isClientError = $e instanceof TypesenseClientError && $e->getCode() >= 400 && $e->getCode() < 500;
+                if ($i === 2 || $isClientError) {
                     throw $e;
                 }
                 usleep($delay);

@@ -38,10 +38,26 @@ class Configuration implements ConfigurationInterface
                     ->end()
                 ->end()
 
+                ->arrayNode('http')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->floatNode('timeout')
+                            ->info('Seconds without any response before a request is given up.')
+                            ->defaultValue(60.0)->min(0.1)
+                        ->end()
+                        ->integerNode('num_retries')->defaultValue(3)->min(0)->end()
+                        ->floatNode('retry_interval')->defaultValue(1.0)->min(0)->end()
+                        ->floatNode('llm_timeout')
+                            ->info('Same as timeout, for requests that call an LLM. They are never retried.')
+                            ->defaultValue(60.0)->min(0.1)
+                        ->end()
+                    ->end()
+                ->end()
+
                 ->arrayNode('error_tracking')
                     ->addDefaultsIfNotSet()
                     ->children()
-                        ->booleanNode('enabled')->defaultFalse()->end()
+                        ->booleanNode('enabled')->defaultTrue()->end()
                         ->scalarNode('log_level')
                             ->defaultValue('error')
                             ->validate()
@@ -71,7 +87,7 @@ class Configuration implements ConfigurationInterface
                             // Support both list format (- App\Entity\Foo) and hash format (App\Entity\Foo: ~)
                             $result = [];
                             foreach ($v as $k => $val) {
-                                $result[] = is_int($k) ? (string) $val : (string) $k;
+                                $result[] = ltrim(is_int($k) ? (string) $val : (string) $k, '\\');
                             }
                             return $result;
                         })
