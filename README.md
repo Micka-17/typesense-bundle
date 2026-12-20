@@ -220,12 +220,37 @@ Applied on the entity class. Defines the Typesense collection.
 | `collection`       | string   | —       | Collection name in Typesense                       |
 | `defaultSortingField` | string | —      | Field used for default sort (must be numeric; `sort` is turned on for it) |
 | `normalizerMethod` | string   | —       | Custom method on the entity to build the document  |
+| `indexIf`          | string   | —       | Method deciding whether the entity is indexed, see below |
 | `metadata`         | array    | []      | Arbitrary metadata attached to the collection      |
 | `options`          | array    | []      | Extra collection-level options (voice_query_model…)|
 
+#### Index only some entities: `indexIf`
+
+Name a public method without argument that returns a `bool`:
+
+```php
+#[TypesenseIndexable(collection: 'products', indexIf: 'isPubliclyVisible')]
+class Product
+{
+    public function isPubliclyVisible(): bool
+    {
+        return $this->status === Status::Published && $this->deletedAt === null;
+    }
+}
+```
+
+When it returns `false`, the document is not indexed; if it already was, it is removed. This holds for auto-update (sync and async), `#[TypesenseTouch]` and `typesense:reindex`. After adding `indexIf` to an existing project, run `typesense:reindex` once to remove the documents that should no longer be there.
+
+**Do not rely on it alone to protect private data.** The index follows the database, with limits:
+
+- In sync mode, a removal that fails because Typesense is down is only logged: the document stays searchable until the next change or reindex. Async mode retries. Keep a `filter_by` for sensitive content.
+- A condition that depends on the time (`publishAt <= now`) changes without any Doctrine event: schedule a `typesense:reindex`.
+- A condition that depends on another entity needs `#[TypesenseTouch]` on that entity.
+- `typesense:reindex` does not see the entities hidden by a Doctrine SQL filter (soft delete…), so it cannot remove their documents. Auto-update does remove them when they get hidden; for older ones, recreate the collection.
+
 ### `#[TypesenseField]`
 
-Applied on entity properties. Maps a property to a Typesense field.
+Applied on entity properties, or on public methods for computed values. Maps them to a Typesense field.
 
 | Parameter          | Type     | Default | Description                                        |
 |--------------------|----------|---------|----------------------------------------------------|
@@ -243,7 +268,7 @@ Applied on entity properties. Maps a property to a Typesense field.
 | `numDim`           | int      | —       | Vector dimension (required for `float[]` fields)   |
 | `vecDist`          | string   | —       | Vector distance metric: `cosine`, `ip`, `l2sq`     |
 | `hnswParams`       | array    | —       | HNSW index parameters                              |
-| `truncate`         | int      | —       | Max characters (string fields only)                |
+| `truncate`         | int      | 100     | Max characters indexed for each word: only the start of a longer word can be found (string fields only) |
 | `tokenSeparators`  | string[] | []      | Custom token separators                            |
 | `symbolsToIndex`   | string[] | []      | Symbols to include in the index                    |
 
@@ -267,6 +292,23 @@ private string $brandId;
 #[TypesenseField(type: 'string[]', getter: 'getTagNames')]
 private Collection $tags;
 ```
+
+#### Computed values
+
+On a public method without argument, the type comes from the return type, and the name from the method: `getPrice()`, `isVisible()` and `hasStock()` give `price`, `visible` and `stock`. Use `name` for another one.
+
+```php
+#[TypesenseField(sort: true, optional: true)]
+public function getAverageRating(): ?float
+{
+    // ...
+}
+```
+
+- Two fields with the same name throw an exception when the schema is generated.
+- `getter` is different: it stays on a property, and only changes how its value is read.
+- With `normalizerMethod`, the document comes from that method alone: the attribute only adds the field to the schema, so return its value there too.
+- A value computed from a related entity needs `#[TypesenseTouch]` on that entity.
 
 ### `#[TypesenseTouch]`
 
@@ -297,6 +339,8 @@ $result->hits       // array of documents
 $result->tookMs     // int: query time
 $result->facetCounts // array of facet buckets
 ```
+
+Typesense refuses GET query strings over 4000 characters. Longer searches, such as a filter on many ids, are sent with a POST automatically, with the same result and the same errors.
 
 ### `searchAndPaginate(string $collection, array $params, int $page, int $perPage): Paginator`
 
@@ -439,14 +483,16 @@ Compare the live Typesense collection schema against the PHP attribute schema wi
 # Show what would change
 php bin/console micka17:typesense:schema:diff "App\Entity\Product"
 
-# Apply non-destructive changes (add/drop fields) via PATCH
+# Apply the changes that keep the documents (add, drop or rebuild fields) via PATCH
 php bin/console micka17:typesense:schema:diff "App\Entity\Product" --apply
 
 # Force full recreation when field types changed (all documents will be lost)
 php bin/console micka17:typesense:schema:diff "App\Entity\Product" --force-recreate
 ```
 
-The command exits with code `1` (and explains why) when the diff contains field type conflicts or collection-level metadata changes — those require `--force-recreate`.
+The command exits with code `1` (and explains why) when the diff contains changes that require `--force-recreate`: field type conflicts, collection-level metadata, or an option of the default sorting field or of an unstored field.
+
+Every option of the fields is compared (`facet`, `optional`, `sort`, `index`, `locale`…), and the live and generated values are shown. To change an option, `--apply` drops the field and adds it back in the same request: Typesense indexes it again from the stored documents, and computes the embeddings again, at a cost with a remote model. Nested fields go in a second request, after their parent. Secrets inside `embed` are masked by Typesense, so changing only a key is not detected.
 
 ### API Keys
 
@@ -710,6 +756,15 @@ php bin/console micka17:typesense:doctor
 | [Search parameters reference](docs/reference/search-parameters.md) | All Typesense search parameters including V30+ additions |
 
 ---
+
+## Upgrading to 2.2
+
+Nothing changes in the API. Two fixes can show up in `micka17:typesense:schema:diff`, so run it after upgrading:
+
+- It now compares every option of the fields and may report old differences.
+- `truncate` now takes effect: before, Typesense ignored it.
+
+Then `--apply`, or recreate the collection if the command asks for it.
 
 ## Upgrading to 2.1
 

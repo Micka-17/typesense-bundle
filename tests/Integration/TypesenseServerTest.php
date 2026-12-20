@@ -6,6 +6,8 @@ namespace Micka17\TypesenseBundle\Tests\Integration;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
+use Micka17\TypesenseBundle\Messenger\IndexDocumentMessage;
+use Micka17\TypesenseBundle\Messenger\IndexDocumentMessageHandler;
 use Micka17\TypesenseBundle\Service\FinderService;
 use Micka17\TypesenseBundle\Service\SchemaDiffService;
 use Micka17\TypesenseBundle\Service\TypesenseClient;
@@ -65,7 +67,7 @@ class TypesenseServerTest extends TestCase
         new SchemaTool($this->em)->createSchema($this->em->getMetadataFactory()->getAllMetadata());
     }
 
-    private function runCommand(string $name, string ...$arguments): string
+    private function runCommand(string $name, string|bool ...$arguments): string
     {
         $application = new Application($this->kernel);
         $application->setAutoExit(false);
@@ -116,6 +118,92 @@ class TypesenseServerTest extends TestCase
         $this->document(1);
     }
 
+    public function testVisibilityTransitions(): void
+    {
+        $product = new Product('Secret', 1);
+        $product->visible = false;
+        $this->em->persist($product);
+        $this->em->flush();
+        $this->assertFalse($this->client->documentExists(self::COLLECTION, '1'));
+
+        $product->visible = true;
+        $this->em->flush();
+        $this->assertTrue($this->client->documentExists(self::COLLECTION, '1'));
+
+        $product->visible = false;
+        $this->em->flush();
+        $this->assertFalse($this->client->documentExists(self::COLLECTION, '1'));
+
+        // Through #[TypesenseTouch]: changing a child must not bring the parent back.
+        $product->reviews->add(new Review($product, 5));
+        $this->em->flush();
+        $this->assertFalse($this->client->documentExists(self::COLLECTION, '1'));
+    }
+
+    public function testSchemaDiffCommandShowsAndAppliesAnOptionChange(): void
+    {
+        $this->givenProducts();
+        $this->client->updateCollection(self::COLLECTION, [
+            ['name' => 'availability', 'drop' => true],
+            ['name' => 'availability', 'type' => 'string', 'facet' => false],
+        ]);
+
+        $output = $this->runCommand('micka17:typesense:schema:diff', ...['entity' => Product::class, '--apply' => true]);
+
+        $this->assertMatchesRegularExpression('/availability\s+facet\s+false\s+true/', $output);
+        $this->assertStringContainsString('1 field(s) rebuilt', $output);
+        $this->assertNotEmpty($this->finder->search(self::COLLECTION, ['q' => '*', 'facet_by' => 'availability'])->facetCounts);
+    }
+
+    public function testComputedFieldFollowsTheChildren(): void
+    {
+        $product = new Product('Laptop', 1);
+        $product->reviews->add(new Review($product, 5));
+        $this->em->persist($product);
+        $this->em->flush();
+        $this->assertSame(1, $this->finder->search(self::COLLECTION, ['q' => '*', 'filter_by' => 'averageRating:=5'])->found);
+
+        $product->reviews->add(new Review($product, 2));
+        $this->em->flush();
+        $this->assertSame(1, $this->finder->search(self::COLLECTION, ['q' => '*', 'filter_by' => 'averageRating:=3.5', 'sort_by' => 'averageRating:desc'])->found);
+    }
+
+    public function testMessengerHandlerFollowsVisibility(): void
+    {
+        $this->givenProducts();
+        $handler = $this->kernel->getContainer()->get(IndexDocumentMessageHandler::class);
+
+        // SQL updates are not seen by the listener: only the handler can react.
+        $this->em->getConnection()->executeStatement('UPDATE Product SET visible = 0 WHERE id = 1');
+        $this->em->clear();
+        $handler(new IndexDocumentMessage(Product::class, '1'));
+        $this->assertFalse($this->client->documentExists(self::COLLECTION, '1'));
+
+        $this->em->getConnection()->executeStatement('UPDATE Product SET visible = 1 WHERE id = 1');
+        $this->em->clear();
+        $handler(new IndexDocumentMessage(Product::class, '1'));
+        $this->assertTrue($this->client->documentExists(self::COLLECTION, '1'));
+
+        $this->em->getConnection()->executeStatement('DELETE FROM Product WHERE id = 1');
+        $this->em->clear();
+        $handler(new IndexDocumentMessage(Product::class, '1'));
+        $this->assertFalse($this->client->documentExists(self::COLLECTION, '1'));
+    }
+
+    public function testReindexRemovesExcludedDocuments(): void
+    {
+        for ($i = 0; $i < 60; $i++) {
+            $this->em->persist(new Product("Product $i", $i));
+        }
+        $this->em->flush();
+        $this->em->getConnection()->executeStatement('UPDATE Product SET visible = 0 WHERE id <= 55');
+        $this->em->clear();
+
+        $this->assertStringContainsString('55', $this->runCommand('typesense:reindex', ...['entity' => Product::class]));
+
+        $this->assertSame(5, $this->client->retrieveCollection(self::COLLECTION)['num_documents']);
+    }
+
     public function testRemovingAnEntityMissingFromTheIndexIsFine(): void
     {
         $this->givenProducts();
@@ -162,6 +250,50 @@ class TypesenseServerTest extends TestCase
         $this->assertSame(2, $union->found);
         $this->assertCount(1, $union->hits);
         $this->assertSame(self::COLLECTION, $union->hits[0]['collection']);
+    }
+
+    public function testLongSearchGivesTheSameResultAsAShortOne(): void
+    {
+        $this->givenProducts();
+        $params = ['q' => 'laptop', 'query_by' => 'name', 'facet_by' => 'availability', 'per_page' => 1];
+
+        $short = $this->finder->search(self::COLLECTION, $params + ['filter_by' => 'id:[1,2]']);
+        $long = $this->finder->search(self::COLLECTION, $params + ['filter_by' => 'id:[' . implode(',', range(1, 3000)) . ']']);
+
+        $this->assertSame(2, $long->found);
+        $this->assertEquals($short->hits, $long->hits);
+        $this->assertEquals($short->facetCounts, $long->facetCounts);
+    }
+
+    /** Right below and above the limit: the switch must happen before Typesense refuses the request. */
+    public function testSearchAroundTheQueryStringLimit(): void
+    {
+        $this->givenProducts();
+
+        foreach (range(3998, 4002) as $length) {
+            $params = ['query_by' => 'name', 'q' => ''];
+            $params['q'] = str_repeat('a', $length - strlen(http_build_query($params)));
+            $this->assertSame(0, $this->client->search(self::COLLECTION, $params)['found'], "Length $length");
+        }
+    }
+
+    public function testLongSearchThrowsTheSameExceptionAsAShortOne(): void
+    {
+        $this->expectException(ObjectNotFound::class);
+
+        $this->client->search('bundle_test_missing', ['q' => '*', 'filter_by' => 'id:[' . implode(',', range(1, 3000)) . ']']);
+    }
+
+    public function testLongNaturalLanguageSearchReachesTheModel(): void
+    {
+        $this->givenProducts();
+
+        $result = $this->finder->naturalLanguageSearch(self::COLLECTION, 'laptop', 'missing', [
+            'query_by' => 'name',
+            'filter_by' => 'id:[' . implode(',', range(1, 3000)) . ']',
+        ]);
+
+        $this->assertStringContainsString('Model not found', (string) $result->llmError);
     }
 
     public function testPresetOnCollection(): void

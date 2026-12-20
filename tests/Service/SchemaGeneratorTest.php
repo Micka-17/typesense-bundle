@@ -191,7 +191,7 @@ class SchemaGeneratorTest extends TestCase
         $this->assertSame('products.id', $fields['productId']['reference']);
         $this->assertTrue($fields['productId']['async_reference']);
         $this->assertFalse($fields['productId']['cascade_delete']);
-        $this->assertSame(120, $fields['body']['truncate']);
+        $this->assertSame(120, $fields['body']['truncate_len']);
         $this->assertSame(['-', '/'], $fields['body']['token_separators']);
         $this->assertSame(['+'], $fields['body']['symbols_to_index']);
         $this->assertSame(

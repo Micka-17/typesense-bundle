@@ -32,7 +32,7 @@ class TypesenseSchemaDiffCommand extends Command
     {
         $this
             ->addArgument('entity', InputArgument::REQUIRED, 'Entity FQCN (e.g. App\\Entity\\Product)')
-            ->addOption('apply', null, InputOption::VALUE_NONE, 'Apply patchable changes (add/drop fields)')
+            ->addOption('apply', null, InputOption::VALUE_NONE, 'Apply patchable changes (add, drop or rebuild fields)')
             ->addOption('force-recreate', null, InputOption::VALUE_NONE, 'Recreate the collection entirely (destructive — loses all documents)');
     }
 
@@ -74,7 +74,7 @@ class TypesenseSchemaDiffCommand extends Command
 
         if ($diff->requiresRecreation()) {
             $io->warning([
-                'This diff contains field type conflicts or metadata changes that cannot be applied via PATCH.',
+                'This diff contains changes that cannot be applied via PATCH.',
                 'Use --force-recreate to recreate the collection (all documents will be lost).',
             ]);
             return Command::FAILURE;
@@ -85,17 +85,29 @@ class TypesenseSchemaDiffCommand extends Command
             return Command::SUCCESS;
         }
 
+        if ($diff->fieldsToUpdate !== []) {
+            $io->note('Rebuilding: ' . implode(', ', array_column($diff->fieldsToUpdate, 'name')) . '. Typesense indexes these fields again for every document; embeddings are computed again, at a cost with a remote model.');
+        }
+
         try {
             $this->diffService->applyDiff($diff);
+            $remaining = $this->diffService->diff($entityClass);
         } catch (\Throwable $e) {
             $io->error('Failed to apply diff: ' . $e->getMessage());
             return Command::FAILURE;
         }
 
+        if ($remaining->hasChanges()) {
+            $this->printDiff($io, $remaining);
+            $io->error('Typesense accepted the request but did not apply the changes above. Use --force-recreate to apply them.');
+            return Command::FAILURE;
+        }
+
         $io->success(sprintf(
-            'Schema updated: %d field(s) added, %d field(s) dropped.',
+            'Schema updated: %d field(s) added, %d field(s) dropped, %d field(s) rebuilt.',
             count($diff->fieldsToAdd),
             count($diff->fieldsToDrop),
+            count($diff->fieldsToUpdate),
         ));
 
         return Command::SUCCESS;
@@ -112,7 +124,7 @@ class TypesenseSchemaDiffCommand extends Command
         if ($diff->fieldsToAdd !== []) {
             $io->section('Fields to add');
             $rows = array_map(
-                static fn(array $f) => [$f['name'], $f['type'], $f['optional'] ? 'yes' : 'no'],
+                static fn(array $f) => [$f['name'], $f['type'], ($f['optional'] ?? false) ? 'yes' : 'no'],
                 $diff->fieldsToAdd,
             );
             $io->table(['Name', 'Type', 'Optional'], $rows);
@@ -121,6 +133,23 @@ class TypesenseSchemaDiffCommand extends Command
         if ($diff->fieldsToDrop !== []) {
             $io->section('Fields to drop');
             $io->listing($diff->fieldsToDrop);
+        }
+
+        if ($diff->fieldsToUpdate !== []) {
+            $io->section('Field options to change');
+            $rows = [];
+            foreach ($diff->fieldsToUpdate as $update) {
+                foreach ($update['changes'] as $option => $change) {
+                    $rows[] = [
+                        $update['name'],
+                        $option,
+                        json_encode($change['live'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                        json_encode($change['generated'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                        $update['patchable'] ? 'rebuild the field' : 'recreate the collection',
+                    ];
+                }
+            }
+            $io->table(['Name', 'Option', 'Live', 'Generated', 'Requires'], $rows);
         }
 
         if ($diff->fieldConflicts !== []) {

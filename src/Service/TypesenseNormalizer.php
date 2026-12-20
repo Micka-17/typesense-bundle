@@ -8,17 +8,20 @@ use Doctrine\Common\Collections\Collection;
 use Micka17\TypesenseBundle\Attribute\TypesenseField;
 use Micka17\TypesenseBundle\Attribute\TypesenseIndexable;
 use ReflectionClass;
+use ReflectionMethod;
 use ReflectionProperty;
 
 class TypesenseNormalizer
 {
-    /** @return array<string, mixed>|null */
+    /**
+     * @return array<string, mixed>|null Null when the entity must not be indexed
+     */
     public function normalize(object $entity): ?array
     {
-        $reflectionClass = $this->indexableClass($entity);
-        $indexableAttribute = ($reflectionClass?->getAttributes(TypesenseIndexable::class)[0] ?? null)?->newInstance();
+        $reflectionClass = $this->indexableClass($entity::class);
+        $indexableAttribute = $this->indexable($entity::class);
 
-        if ($reflectionClass === null || $indexableAttribute === null) {
+        if ($reflectionClass === null || $indexableAttribute === null || !IndexCondition::isMet($entity, $indexableAttribute)) {
             return null;
         }
 
@@ -38,19 +41,13 @@ class TypesenseNormalizer
             }
 
             $documentData = [];
-            foreach ($reflectionClass->getProperties() as $property) {
-                $fieldAttribute = ($property->getAttributes(TypesenseField::class)[0] ?? null)?->newInstance();
-                if (!$fieldAttribute) {
-                    continue;
-                }
-
+            foreach (FieldReader::read($reflectionClass) as ['name' => $fieldName, 'member' => $member, 'attribute' => $fieldAttribute]) {
                 // Auto-embed fields: Typesense generates the vector server-side — do not send the field.
                 if ($fieldAttribute->embed !== null) {
                     continue;
                 }
 
-                $fieldName = $fieldAttribute->name ?? $property->getName();
-                $value = $this->getValue($entity, $property, $fieldAttribute);
+                $value = $this->getValue($entity, $member, $fieldAttribute);
                 $nestedConfig = $nestedConfigMap[$fieldName] ?? null;
 
                 $documentData[$fieldName] = $this->formatValue($value, $fieldAttribute, $nestedConfig);
@@ -70,13 +67,40 @@ class TypesenseNormalizer
     }
 
     /**
+     * The document to remove from the index because "indexIf" excludes the entity, null otherwise.
+     *
+     * @return array{collection: string, id: string}|null
+     */
+    public function excludedDocument(object $entity): ?array
+    {
+        $indexable = $this->indexable($entity::class);
+
+        if ($indexable === null || IndexCondition::isMet($entity, $indexable)) {
+            return null;
+        }
+
+        if (!method_exists($entity, 'getId') || $entity->getId() === null) {
+            return null;
+        }
+
+        return ['collection' => $indexable->collection, 'id' => (string) $entity->getId()];
+    }
+
+    /** @param class-string $class */
+    public function indexable(string $class): ?TypesenseIndexable
+    {
+        return ($this->indexableClass($class)?->getAttributes(TypesenseIndexable::class)[0] ?? null)?->newInstance();
+    }
+
+    /**
      * Attributes are not inherited: look for the annotated class from a Doctrine proxy or a subclass.
      *
+     * @param class-string $className
      * @return ReflectionClass<object>|null
      */
-    private function indexableClass(object $entity): ?ReflectionClass
+    private function indexableClass(string $className): ?ReflectionClass
     {
-        for ($class = new ReflectionClass($entity); $class !== false; $class = $class->getParentClass()) {
+        for ($class = new ReflectionClass($className); $class !== false; $class = $class->getParentClass()) {
             if ($class->getAttributes(TypesenseIndexable::class) !== []) {
                 return $class;
             }
@@ -87,13 +111,17 @@ class TypesenseNormalizer
 
     // --- Value extraction ---
 
-    private function getValue(object $entity, ReflectionProperty $property, TypesenseField $attribute): mixed
+    private function getValue(object $entity, ReflectionProperty|ReflectionMethod $member, TypesenseField $attribute): mixed
     {
+        if ($member instanceof ReflectionMethod) {
+            return $member->invoke($entity);
+        }
+
         if ($attribute->getter !== null && method_exists($entity, $attribute->getter)) {
             return $entity->{$attribute->getter}();
         }
 
-        return $property->getValue($entity);
+        return $member->getValue($entity);
     }
 
     // --- Value formatting ---
@@ -207,27 +235,20 @@ class TypesenseNormalizer
 
     private function hasTypesenseFields(object $object): bool
     {
-        $rc = new ReflectionClass($object);
-        return array_any(
-            $rc->getProperties(),
-            static fn(ReflectionProperty $p) => $p->getAttributes(TypesenseField::class) !== [],
-        );
+        return FieldReader::read(new ReflectionClass($object)) !== [];
     }
 
     /** @return array<string, mixed> */
     private function normalizeObjectWithAttributes(object $object): array
     {
-        $rc = new ReflectionClass($object);
         $data = [];
 
-        foreach ($rc->getProperties() as $property) {
-            $fa = ($property->getAttributes(TypesenseField::class)[0] ?? null)?->newInstance();
-            if (!$fa || $fa->embed !== null) {
+        foreach (FieldReader::read(new ReflectionClass($object)) as ['name' => $fieldName, 'member' => $member, 'attribute' => $fa]) {
+            if ($fa->embed !== null) {
                 continue;
             }
 
-            $fieldName = $fa->name ?? $property->getName();
-            $value = $this->getValue($object, $property, $fa);
+            $value = $this->getValue($object, $member, $fa);
             $data[$fieldName] = $this->formatValue($value, $fa, null);
         }
 

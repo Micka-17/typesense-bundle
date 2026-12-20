@@ -10,9 +10,16 @@ use Typesense\ApiCall;
 use Typesense\Client;
 use Typesense\Exceptions\ObjectNotFound;
 use Typesense\Exceptions\TypesenseClientError;
+use Typesense\FilterBy;
 
 class TypesenseClient
 {
+    /** Typesense rejects longer GET query strings, measured once URL-encoded. */
+    private const MAX_QUERY_STRING = 4000;
+
+    /** Typesense only accepts these in the query string of a multi-search, with the question ("q"). */
+    private const CONVERSATION_PARAMS = ['conversation', 'conversation_model_id', 'conversation_id'];
+
     private readonly Client $client;
     /** Same nodes, but with the LLM timeout and no retry: an LLM call is slow and billed. */
     private readonly Client $llmClient;
@@ -156,6 +163,25 @@ class TypesenseClient
     }
 
     /**
+     * Deletes documents by id. Ids missing from the collection are ignored.
+     *
+     * @param list<string> $documentIds
+     * @return int Number of documents actually deleted
+     */
+    public function deleteDocuments(string $collectionName, array $documentIds): int
+    {
+        $deleted = 0;
+        // The filter travels in the query string, limited to 4000 characters.
+        foreach (array_chunk($documentIds, 25) as $ids) {
+            $filter = 'id:[' . implode(',', array_map(FilterBy::escape(...), $ids)) . ']';
+            $response = $this->client->collections[$collectionName]->documents->delete(['filter_by' => $filter]);
+            $deleted += $response['num_deleted'] ?? 0;
+        }
+
+        return $deleted;
+    }
+
+    /**
      * Export all documents as a JSONL string (one JSON object per line).
      * @param array<string, mixed> $queryParams  e.g. ['filter_by' => 'stock:>0', 'include_fields' => 'id,name']
      */
@@ -185,12 +211,18 @@ class TypesenseClient
     // Search
 
     /**
+     * Parameters too long for a GET request (a filter on many ids…) are sent with a POST instead.
+     *
      * @param array<string, mixed> $searchParameters
      * @return array<string, mixed>
      */
     public function search(string $collectionName, array $searchParameters): array
     {
         $client = $this->usesLlm($searchParameters) ? $this->llmClient : $this->client;
+
+        if (strlen(http_build_query($searchParameters)) >= self::MAX_QUERY_STRING) {
+            return $this->searchByPost($client, $collectionName, $searchParameters);
+        }
 
         return $client->collections[$collectionName]->documents->search($searchParameters);
     }
@@ -591,6 +623,38 @@ class TypesenseClient
     public function isClusterEnabled(): bool
     {
         return $this->clusterEnabled;
+    }
+
+    /**
+     * Same response and same exceptions as a GET search.
+     *
+     * @param array<string, mixed> $searchParameters
+     * @return array<string, mixed>
+     */
+    private function searchByPost(Client $client, string $collectionName, array $searchParameters): array
+    {
+        $queryParameters = [];
+        if (filter_var($searchParameters['conversation'] ?? false, FILTER_VALIDATE_BOOL)) {
+            $queryParameters = array_intersect_key($searchParameters, array_flip(['q', ...self::CONVERSATION_PARAMS]));
+            $searchParameters = array_diff_key($searchParameters, $queryParameters);
+        }
+
+        $response = $client->multiSearch->perform(
+            ['searches' => [['collection' => $collectionName] + $searchParameters]],
+            $queryParameters,
+        );
+        $result = $response['results'][0] ?? [];
+
+        // A multi-search answers 200 and puts the error of each search in its result.
+        if (isset($result['error'])) {
+            throw $this->apiCall()->getException((int) ($result['code'] ?? 0))->setMessage($result['error']);
+        }
+
+        if (isset($response['conversation'])) {
+            $result['conversation'] = $response['conversation'];
+        }
+
+        return $result;
     }
 
     /** Reaches the private ApiCall, for the endpoints that typesense-php does not cover. */

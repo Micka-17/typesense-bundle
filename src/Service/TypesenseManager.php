@@ -94,6 +94,7 @@ class TypesenseManager
 
         $successCount = 0;
         $failureCount = 0;
+        $excludedCount = 0;
         $firstError = '';
         $offset = 0;
 
@@ -108,12 +109,26 @@ class TypesenseManager
                 }
 
                 $typesenseDocs = [];
+                $excludedIds = [];
                 foreach ($batch as $entity) {
+                    $excluded = $this->normalizer->excludedDocument($entity);
+                    if ($excluded !== null) {
+                        $excludedIds[] = $excluded['id'];
+                        $io?->progressAdvance();
+                        continue;
+                    }
+
                     $normalizedResult = $this->normalizer->normalize($entity);
                     if ($normalizedResult && isset($normalizedResult['document'])) {
                         $typesenseDocs[] = $normalizedResult['document'];
                     }
                     $io?->progressAdvance();
+                }
+
+                // They may have been indexed before "indexIf" excluded them.
+                if ($excludedIds !== []) {
+                    $this->client->deleteDocuments($collectionName, $excludedIds);
+                    $excludedCount += count($excludedIds);
                 }
 
                 if ($typesenseDocs !== []) {
@@ -136,6 +151,13 @@ class TypesenseManager
             }
 
             $io?->progressFinish();
+
+            if ($excludedCount > 0) {
+                $io?->note("$excludedCount entité(s) exclue(s) de l'index par indexIf.");
+                if ($excludedCount === $totalCount) {
+                    return 0;
+                }
+            }
 
             if ($successCount === 0 && $failureCount === 0) {
                 $io?->warning("La normalisation n'a produit aucun document à indexer.");

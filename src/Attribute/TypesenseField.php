@@ -6,7 +6,10 @@ namespace Micka17\TypesenseBundle\Attribute;
 
 use Attribute;
 
-#[Attribute(Attribute::TARGET_PROPERTY)]
+/**
+ * On a property, or on a public method without argument for a computed value.
+ */
+#[Attribute(Attribute::TARGET_PROPERTY | Attribute::TARGET_METHOD)]
 class TypesenseField
 {
     public const AUTO_DETECT_TYPE = 'auto';

@@ -157,6 +157,24 @@ class SchemaDiffServiceTest extends TestCase
         $this->assertTrue($diff->requiresRecreation());
     }
 
+    public function testSecretsAreNeverShown(): void
+    {
+        $embed = static fn(string $key, string $model) => ['from' => ['title'], 'model_config' => ['model_name' => $model, 'api_key' => $key]];
+        $this->generator->expects($this->once())->method('generate')->willReturn(['name' => 'books', 'fields' => [
+            ['name' => 'masked', 'type' => 'float[]', 'embed' => $embed('sk-secret-value', 'new')],
+            ['name' => 'unmasked', 'type' => 'float[]', 'embed' => $embed('sk-secret-value', 'same')],
+        ]]);
+        $this->client->expects($this->once())->method('retrieveCollection')->willReturn(['name' => 'books', 'fields' => [
+            ['name' => 'masked', 'type' => 'float[]', 'num_dim' => 4, 'embed' => $embed('sk-se*', 'old')],
+            ['name' => 'unmasked', 'type' => 'float[]', 'num_dim' => 4, 'embed' => $embed('other-secret', 'same')],
+        ]]);
+
+        $updates = $this->service->diff('App\Entity\Book')->fieldsToUpdate;
+
+        $this->assertSame(['embed.model_config.model_name' => ['live' => 'old', 'generated' => 'new']], $updates[0]['changes']);
+        $this->assertSame(['embed.model_config.api_key' => ['live' => '***', 'generated' => '***']], $updates[1]['changes']);
+    }
+
     public function testDiffDetectsMetadataChange(): void
     {
         $this->generator->expects($this->once())

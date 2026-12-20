@@ -93,6 +93,21 @@ class FinderServiceTest extends TestCase
         ]);
     }
 
+    public function testMultiSearchTracksTheErrorOfEachSearch(): void
+    {
+        $this->client->method('multiSearch')->willReturn(['results' => [
+            ['code' => 404, 'error' => 'Collection not found'],
+            ['found' => 3, 'hits' => []],
+        ]]);
+        $this->tracker->expects($this->once())->method('trackError')
+            ->with($this->stringContains('Collection not found'), ['code' => 404]);
+
+        $results = $this->finder->multiSearch(['searches' => [[], []]]);
+
+        $this->assertTrue($results[0]->isEmpty);
+        $this->assertSame(3, $results[1]->found);
+    }
+
     // --- searchAndPaginate ---
 
     public function testSearchAndPaginateReturnsPaginator(): void

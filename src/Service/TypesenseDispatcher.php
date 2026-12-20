@@ -30,6 +30,12 @@ class TypesenseDispatcher
             return;
         }
 
+        $excluded = $this->normalizer->excludedDocument($entity);
+        if ($excluded !== null) {
+            $this->manager->deleteDocument($excluded['collection'], $excluded['id']);
+            return;
+        }
+
         $document = $this->normalizer->normalize($entity);
         if ($document !== null) {
             $this->manager->createOrUpdateDocument($document['collection'], $document['document']);

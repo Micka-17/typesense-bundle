@@ -79,15 +79,26 @@ class FinderService
 
             $raw = $this->client->multiSearch($searchRequests, $commonParams);
 
-            return array_map(
-                static fn(array $result) => Result::fromApiResponse($result),
-                $raw['results'] ?? [],
-            );
+            return array_map($this->multiSearchResult(...), $raw['results'] ?? []);
         } catch (Exception $e) {
             $this->errorTracker->trackError('Typesense multi-search failed.', [], $e);
 
             return [];
         }
+    }
+
+    /**
+     * A multi-search answers 200 even when a search failed: the error is in its result.
+     *
+     * @param array<string, mixed> $result
+     */
+    private function multiSearchResult(array $result): Result
+    {
+        if (isset($result['error'])) {
+            $this->errorTracker->trackError('Typesense multi-search failed: ' . $result['error'], ['code' => $result['code'] ?? null]);
+        }
+
+        return Result::fromApiResponse($result);
     }
 
     // --- Preset search ---
@@ -107,7 +118,7 @@ class FinderService
         try {
             $raw = $this->client->searchWithPreset($presetName, $extraParams);
 
-            return Result::fromApiResponse($raw['results'][0] ?? $raw);
+            return $this->multiSearchResult($raw['results'][0] ?? $raw);
         } catch (Exception $e) {
             $this->errorTracker->trackError('Typesense preset search failed.', ['preset' => $presetName], $e);
 
@@ -129,7 +140,7 @@ class FinderService
     {
         try {
             // "union" is only read from the body, common parameters only from the query string.
-            return Result::fromApiResponse(
+            return $this->multiSearchResult(
                 $this->client->multiSearch(['union' => true, 'searches' => $searches], $commonParams),
             );
         } catch (Exception $e) {
