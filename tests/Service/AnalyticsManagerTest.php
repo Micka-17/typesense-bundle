@@ -22,12 +22,12 @@ class AnalyticsManagerTest extends TestCase
     public function testApplyConfiguredRulesInjectsRuleName(): void
     {
         $this->client->expects($this->once())
-            ->method('createAnalyticsRules')
-            ->with([[
+            ->method('updateAnalyticsRule')
+            ->with('popular_products', [
                 'type' => 'popular_queries',
                 'params' => ['source' => ['collections' => ['products']]],
                 'name' => 'popular_products',
-            ]])
+            ])
             ->willReturn([]);
 
         $this->manager->applyConfiguredRules([
@@ -41,7 +41,7 @@ class AnalyticsManagerTest extends TestCase
     public function testApplyConfiguredRulesCallsClientPerRule(): void
     {
         $this->client->expects($this->exactly(2))
-            ->method('createAnalyticsRules')
+            ->method('updateAnalyticsRule')
             ->willReturn([]);
 
         $this->manager->applyConfiguredRules([
@@ -53,8 +53,8 @@ class AnalyticsManagerTest extends TestCase
     public function testApplyConfiguredRulesPreservesExistingName(): void
     {
         $this->client->expects($this->once())
-            ->method('createAnalyticsRules')
-            ->with([['name' => 'explicit-name', 'type' => 'counter', 'params' => []]])
+            ->method('updateAnalyticsRule')
+            ->with('explicit-name', ['name' => 'explicit-name', 'type' => 'counter', 'params' => []])
             ->willReturn([]);
 
         $this->manager->applyConfiguredRules([

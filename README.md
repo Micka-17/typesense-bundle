@@ -3,7 +3,7 @@
 Symfony bundle for [Typesense](https://typesense.org) — full-text search, vector search, and AI-powered search for your Doctrine entities.
 
 [![PHP](https://img.shields.io/badge/PHP-8.5%2B-blue)](https://php.net)
-[![Symfony](https://img.shields.io/badge/Symfony-7.4%20%7C%208.0-black)](https://symfony.com)
+[![Symfony](https://img.shields.io/badge/Symfony-7.4%20%7C%208.x-black)](https://symfony.com)
 [![Typesense](https://img.shields.io/badge/Typesense-30%2B-orange)](https://typesense.org)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -11,7 +11,7 @@ Symfony bundle for [Typesense](https://typesense.org) — full-text search, vect
 
 | Bundle | PHP  | Symfony       | Typesense Server | typesense-php |
 |--------|------|---------------|------------------|---------------|
-| 2.x    | ≥8.5 | ^7.4 \| ^8.0 | ≥30              | ^6.0          |
+| 2.x    | ≥8.5 | ^7.4 \| ^8.0 | ≥30 (tested on 30.2) | ^6.1.1    |
 | 1.x    | ≥8.1 | ^6.4 \| ^7.0 | 26–29            | ^5.0          |
 
 ---
@@ -122,8 +122,15 @@ typesense:
         enabled: false                  # true for multi-node HA setup
         nodes:
             - { host: localhost, port: 8108, protocol: http }
-        read_preference: nearest        # nearest | leader | follower
-        consistency_level: eventual     # eventual | strong
+        read_preference: leader_only    # leader_only | follower_only | nearest
+        consistency_level: 1
+
+    # --- HTTP client ---
+    http:
+        timeout: 60          # seconds without any response
+        num_retries: 3
+        retry_interval: 1
+        llm_timeout: 60      # requests that call an LLM; never retried
 
     # --- Entities to index ---
     indexable_entities:
@@ -135,7 +142,7 @@ typesense:
 
     # --- Error tracking ---
     error_tracking:
-        enabled: true
+        enabled: true        # default; searches never throw, so this log is the only trace of a failure
         log_level: error
         track_node_errors: false
         node_error_fields: [host, port, error_message]
@@ -175,23 +182,26 @@ typesense:
     analytics_rules:
         popular_products:
             type: popular_queries
+            collection: products
+            event_type: search
             params:
-                source:
-                    collections: [products]
-                destination:
-                    collection: popular_queries
+                destination_collection: popular_queries   # must exist, with fields q (string) and count (int32)
+                limit: 1000
 
     nl_search_models:
         products-nl:
             model_name: openai/gpt-4o-mini
             api_key: '%env(OPENAI_API_KEY)%'
-            system_prompt: 'You translate natural language into Typesense search parameters.'
+            max_bytes: 16000                      # default
+            # system_prompt: appended to the prompt Typesense generates from your schema
 
     conversation_models:
         support-bot:
             model_name: openai/gpt-4o-mini
             api_key: '%env(OPENAI_API_KEY)%'
             system_prompt: 'You are a helpful product assistant.'
+            history_collection: conversation_store   # default; created when missing
+            max_bytes: 16384                         # default
 
     # --- Legacy (V1 only, migrate to synonym_sets) ---
     # synonyms: []
@@ -208,7 +218,7 @@ Applied on the entity class. Defines the Typesense collection.
 | Parameter          | Type     | Default | Description                                        |
 |--------------------|----------|---------|----------------------------------------------------|
 | `collection`       | string   | —       | Collection name in Typesense                       |
-| `defaultSortingField` | string | —      | Field used for default sort (must be numeric)     |
+| `defaultSortingField` | string | —      | Field used for default sort (must be numeric; `sort` is turned on for it) |
 | `normalizerMethod` | string   | —       | Custom method on the entity to build the document  |
 | `metadata`         | array    | []      | Arbitrary metadata attached to the collection      |
 | `options`          | array    | []      | Extra collection-level options (voice_query_model…)|
@@ -219,7 +229,7 @@ Applied on entity properties. Maps a property to a Typesense field.
 
 | Parameter          | Type     | Default | Description                                        |
 |--------------------|----------|---------|----------------------------------------------------|
-| `type`             | string   | auto    | Typesense field type (`string`, `int32`, `float`, `bool`, `string[]`, `float[]`, `auto`, …) |
+| `type`             | string   | auto    | Typesense field type (`string`, `int32`, `float`, `bool`, `string[]`, `float[]`, …). `auto` reads the PHP type; dates become `int64`, backed enums their value |
 | `name`             | string   | —       | Override the field name in the index               |
 | `facet`            | bool     | false   | Enable faceting                                    |
 | `sort`             | bool     | false   | Enable sorting                                     |
@@ -257,6 +267,20 @@ private string $brandId;
 #[TypesenseField(type: 'string[]', getter: 'getTagNames')]
 private Collection $tags;
 ```
+
+### `#[TypesenseTouch]`
+
+Doctrine only reports the entity that changed. When a document embeds data from other entities, put this attribute on **those** entities so that their changes reindex the document:
+
+```php
+#[TypesenseTouch('product')]          // Review::$product
+class Review { /* … */ }
+
+#[TypesenseTouch('lines.product')]    // Supplier::$lines, then SupplierLine::$product
+class Supplier { /* … */ }
+```
+
+The path follows Doctrine associations and loads every entity on the way: avoid it where one change would reach thousands of documents.
 
 ---
 
@@ -297,15 +321,19 @@ $results = $finder->multiSearch([
 ]);
 ```
 
-### `searchWithPreset(string $presetName, array $extra = []): Result`
+### `searchWithPreset(string $presetName, array $extra = [], ?string $collection = null): Result`
 
 ```php
-$result = $finder->searchWithPreset('product_default');
+// The preset stores search parameters (query_by, per_page…): give the collection.
+$result = $finder->searchWithPreset('product_default', ['q' => 'laptop'], 'products');
+
+// The preset stores a full multi-search ("searches" key).
+$result = $finder->searchWithPreset('homepage');
 ```
 
 ### `unionSearch(array $searches, array $commonParams = []): Result` *(v30+)*
 
-Searches multiple collections and merges results into a single ranked list. Each hit includes `_collection`.
+Searches multiple collections and merges results into a single ranked list. Each hit includes its `collection`.
 
 ```php
 $result = $finder->unionSearch([
@@ -314,30 +342,47 @@ $result = $finder->unionSearch([
 ], ['per_page' => 10]);
 ```
 
-### `searchWithDiversification(string $collection, array $params, float $mmrLambda = 0.5, ?string $mmrEmbeddingField = null): Result` *(v30+)*
+### `searchWithDiversification(string $collection, array $params, float $mmrLambda = 0.5, ?string $curationTags = null): Result` *(v30+)*
 
 MMR (Maximal Marginal Relevance) diversification — reduces duplicate results. `mmrLambda = 1.0` → max relevance, `0.0` → max diversity.
 
 ```php
 $result = $finder->searchWithDiversification(
     'products',
-    ['q' => 'laptop', 'vector_query' => 'embedding:([0.1, ...])'],
+    ['q' => 'laptop', 'query_by' => 'name'],
     mmrLambda: 0.7,
-    mmrEmbeddingField: 'embedding',
+    curationTags: 'diverse',
 );
 ```
+
+The similarity metric is defined in a curation set, in an item with a `diversity` key:
+
+```yaml
+typesense:
+    curation_sets:
+        diversity:
+            items:
+                diverse-products:
+                    rule: { tags: [diverse] }
+                    diversity:
+                        similarity_metric:
+                            - { field: tags, method: jaccard, weight: 0.7 }
+                            - { field: brandId, method: equality, weight: 0.3 }
+```
+
+Attach it to the collection with `#[TypesenseIndexable(options: ['curation_sets' => ['diversity']])]`. Array fields used by the metric need `facet: true`, the others `sort: true`.
 
 ### `conversationalSearch(string $collection, array $params, string $modelId, ?string $conversationId = null): Result` *(v30+)*
 
 RAG-style search. The model answers the query and the answer is in `$result->conversationAnswer`.
 
 ```php
-$result = $finder->conversationalSearch('products', ['q' => 'best laptop for gaming'], 'support-bot');
+$result = $finder->conversationalSearch('products', ['q' => 'best laptop for gaming', 'query_by' => 'embedding', 'exclude_fields' => 'embedding'], 'support-bot');
 echo $result->conversationAnswer;   // "Based on our catalog, the ASUS ROG..."
 echo $result->conversationId;       // "conv-abc123" — pass on follow-ups
 
 // Follow-up:
-$result2 = $finder->conversationalSearch('products', ['q' => 'what about battery life?'], 'support-bot', $result->conversationId);
+$result2 = $finder->conversationalSearch('products', ['q' => 'what about battery life?', 'query_by' => 'embedding', 'exclude_fields' => 'embedding'], 'support-bot', $result->conversationId);
 ```
 
 ### `naturalLanguageSearch(string $collection, string $query, string $modelId, array $extra = []): Result` *(v30+)*
@@ -349,9 +394,13 @@ $result = $finder->naturalLanguageSearch(
     'products',
     'laptops under 1000 euros with good battery',
     'products-nl',
-    ['per_page' => 5],
+    ['query_by' => 'name,description', 'per_page' => 5],
 );
+$result->parsedNlQuery['generated_params'];   // e.g. ['filter_by' => 'price:<1000', 'q' => '*']
+$result->llmError;                            // null, or why the LLM failed
 ```
+
+If the LLM answers with an error, Typesense falls back to a keyword search on the question. If it does not answer within `http.llm_timeout`, the result is empty. `llmError` is set in both cases.
 
 ---
 
@@ -360,7 +409,7 @@ $result = $finder->naturalLanguageSearch(
 ### Sync & maintenance
 
 ```bash
-# Create/update collections + apply all V2 resources in one shot
+# Create the missing collections + apply all V2 resources in one shot
 php bin/console micka17:typesense:sync
 
 # Diagnose configuration vs Typesense state
@@ -545,10 +594,17 @@ php bin/console messenger:consume async --time-limit=3600
 
 ### How it works
 
-| Event | Message dispatched |
+Changes are collected during the flush and sent once it has succeeded, in both modes:
+
+| Change | Message dispatched (async) |
 |---|---|
-| `postPersist` / `postUpdate` | `IndexDocumentMessage(entityClass, entityId)` |
-| `preRemove` | `DeleteDocumentMessage(collectionName, documentId)` |
+| Entity created or updated, association changed, `#[TypesenseTouch]` | `IndexDocumentMessage(entityClass, entityId)` |
+| Entity removed | `DeleteDocumentMessage(collectionName, documentId)` |
+
+- A flush that fails sends nothing. Inside an explicit `beginTransaction()`, documents are sent at the flush, before your `commit()`.
+- A Typesense failure never breaks the flush: it is logged, and the document stays stale until the next change or `typesense:reindex`. In async mode Messenger retries instead.
+- Sync mode indexes the objects in memory: keep both sides of your associations up to date (`$product->addReview($review)`).
+- DQL/SQL bulk updates do not trigger Doctrine events: run `typesense:reindex` after them.
 
 The handler re-fetches the entity from the database before normalizing, so you always index the freshest data. If the entity was deleted between dispatch and handling, the handler silently skips it.
 
@@ -655,6 +711,15 @@ php bin/console micka17:typesense:doctor
 
 ---
 
+## Upgrading to 2.1
+
+- `searchWithDiversification()`: the `mmrEmbeddingField` argument, which Typesense never supported, is replaced by `curationTags`.
+- `error_tracking.enabled` is now `true` by default.
+- The API key now comes from `typesense.api_key`. The `TYPESENSE_API_KEY` variable is no longer read on its own.
+- `AutoUpdateListener` listens to `onFlush`/`postFlush` instead of `preRemove`, and needs a logger as 4th argument if you build it yourself.
+
+---
+
 ## Contributing
 
 Pull requests are welcome. Please run the test suite and PHPStan before submitting:
@@ -662,6 +727,13 @@ Pull requests are welcome. Please run the test suite and PHPStan before submitti
 ```bash
 composer test      # vendor/bin/phpunit
 composer phpstan   # vendor/bin/phpstan analyse --memory-limit=512M
+```
+
+Some tests need a real server, and are skipped without it:
+
+```bash
+docker run --rm -p 8108:8108 typesense/typesense:30.2 --data-dir /tmp --api-key=xyz
+TYPESENSE_TEST_HOST=localhost composer test
 ```
 
 All tests must pass and PHPStan level 6 must report 0 errors.

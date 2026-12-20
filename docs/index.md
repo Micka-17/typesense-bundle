@@ -19,7 +19,7 @@ Ensuite, configurez le bundle dans votre fichier `config/bundles.php` :
 ```php
 return [
     // ...
-    Typesense\TypesenseBundle\TypesenseBundle::class => ['all' => true],
+    Micka17\TypesenseBundle\TypesenseBundle::class => ['all' => true],
 ];
 ```
 
@@ -29,11 +29,12 @@ Configurez Typesense dans votre fichier `config/packages/typesense.yaml` :
 
 ```yaml
 typesense:
-    api_key: '%env(TYPENSE_API_KEY)%'
-    nodes:
-        - host: '%env(TYPENSE_HOST)%'
-          port: '%env(TYPENSE_PORT)%'
-          protocol: '%env(TYPENSE_PROTOCOL)%'
+    api_key: '%env(TYPESENSE_API_KEY)%'
+    cluster:
+        nodes:
+            - host: '%env(TYPESENSE_HOST)%'
+              port: '%env(int:TYPESENSE_PORT)%'
+              protocol: '%env(TYPESENSE_PROTOCOL)%'
     
     # Configuration des entités indexables
     indexable_entities:
@@ -74,7 +75,7 @@ La configuration `indexable_entities` est essentielle pour le bon fonctionnement
 #### 3. Auto-Update
 - Les entités listées dans `indexable_entities` bénéficient automatiquement de l'auto-update
 - Les modifications des entités sont automatiquement synchronisées avec Typesense
-- Les événements Doctrine (`postPersist`, `postUpdate`, `preRemove`) sont automatiquement gérés
+- Les changements sont envoyés à Typesense une fois le flush Doctrine réussi
 
 #### 4. Commandes de Gestion
 - Les commandes `micka17:typesense:manage` ne peuvent être utilisées que sur les entités listées
@@ -119,11 +120,12 @@ indexable_entities:
 ```yaml
 typesense:
     # Configuration de base
-    api_key: '%env(TYPENSE_API_KEY)%'
-    nodes:
-        - host: '%env(TYPENSE_HOST)%'
-          port: '%env(TYPENSE_PORT)%'
-          protocol: '%env(TYPENSE_PROTOCOL)%'
+    api_key: '%env(TYPESENSE_API_KEY)%'
+    cluster:
+        nodes:
+            - host: '%env(TYPESENSE_HOST)%'
+              port: '%env(int:TYPESENSE_PORT)%'
+              protocol: '%env(TYPESENSE_PROTOCOL)%'
     
     # Entités à indexer
     indexable_entities:
@@ -213,7 +215,7 @@ class YourService
 
     public function createCollection(array $collectionConfig)
     {
-        return $this->typesenseClient->getOperations()->collections->create($collectionConfig);
+        return $this->typesenseClient->createCollection($collectionConfig);
     }
 }
 ```
@@ -355,10 +357,7 @@ typesense:
     auto_update: true  # par défaut
 ```
 
-Lorsque cette option est activée, les entités indexées seront automatiquement mises à jour dans Typesense lors des événements Doctrine suivants :
-- `postPersist`: lors de la création d'une nouvelle entité
-- `postUpdate`: lors de la mise à jour d'une entité
-- `preRemove`: lors de la suppression d'une entité
+Lorsque cette option est activée, les entités indexées seront automatiquement mises à jour dans Typesense après chaque flush Doctrine réussi (création, mise à jour, suppression). Si un document contient des données d'autres entités, ajoutez `#[TypesenseTouch]` sur celles-ci (voir le README).
 
 ### Commandes d'Administration
 

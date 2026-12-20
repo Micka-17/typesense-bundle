@@ -15,10 +15,10 @@ class TypesenseNormalizer
     /** @return array<string, mixed>|null */
     public function normalize(object $entity): ?array
     {
-        $reflectionClass = new ReflectionClass($entity);
-        $indexableAttribute = ($reflectionClass->getAttributes(TypesenseIndexable::class)[0] ?? null)?->newInstance();
+        $reflectionClass = $this->indexableClass($entity);
+        $indexableAttribute = ($reflectionClass?->getAttributes(TypesenseIndexable::class)[0] ?? null)?->newInstance();
 
-        if (!$indexableAttribute) {
+        if ($reflectionClass === null || $indexableAttribute === null) {
             return null;
         }
 
@@ -69,6 +69,22 @@ class TypesenseNormalizer
         ];
     }
 
+    /**
+     * Attributes are not inherited: look for the annotated class from a Doctrine proxy or a subclass.
+     *
+     * @return ReflectionClass<object>|null
+     */
+    private function indexableClass(object $entity): ?ReflectionClass
+    {
+        for ($class = new ReflectionClass($entity); $class !== false; $class = $class->getParentClass()) {
+            if ($class->getAttributes(TypesenseIndexable::class) !== []) {
+                return $class;
+            }
+        }
+
+        return null;
+    }
+
     // --- Value extraction ---
 
     private function getValue(object $entity, ReflectionProperty $property, TypesenseField $attribute): mixed
@@ -91,6 +107,14 @@ class TypesenseNormalizer
 
         if ($value instanceof \DateTimeInterface) {
             return $value->getTimestamp();
+        }
+
+        if ($value instanceof \BackedEnum) {
+            return $this->coerceScalar($value->value, $attribute->type);
+        }
+
+        if ($value instanceof \UnitEnum) {
+            return $value->name;
         }
 
         if ($value instanceof Collection) {

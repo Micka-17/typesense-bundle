@@ -136,14 +136,32 @@ Syntax: `field_name:([v1, v2, ...], k:N)` where `k` is the number of nearest nei
 $result = $finder->searchWithDiversification(
     'products',
     [
-        'q'            => 'laptop',
-        'query_by'     => 'name,embedding',
-        'vector_query' => 'embedding:(' . implode(',', $queryVector) . ', k:20)',
+        'q'        => 'laptop',
+        'query_by' => 'name,embedding',
     ],
     mmrLambda: 0.7,          // 1.0 = max relevance, 0.0 = max diversity
-    mmrEmbeddingField: 'embedding',
+    curationTags: 'diverse',
 );
 ```
+
+The similarity metric is defined in a curation set, in an item with a `diversity` key:
+
+```yaml
+typesense:
+    curation_sets:
+        diversity:
+            items:
+                diverse-products:
+                    rule: { tags: [diverse] }
+                    diversity:
+                        similarity_metric:
+                            - { field: tags, method: jaccard, weight: 0.7 }
+                            - { field: brandId, method: equality, weight: 0.3 }
+```
+
+Attach it to the collection with `#[TypesenseIndexable(options: ['curation_sets' => ['diversity']])]`. Array fields used by the metric need `facet: true`, the others `sort: true`.
+
+Use `method: vector_distance` with the embedding field to compare documents by meaning.
 
 MMR (Maximal Marginal Relevance) re-ranks results to avoid showing 10 near-identical products.
 

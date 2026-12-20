@@ -42,7 +42,7 @@ class TypesenseStemmingListCommand extends Command
 
         $io->table(
             ['Name'],
-            array_map(static fn(array $d) => [$d['id'] ?? $d['name'] ?? '—'], $dictionaries),
+            array_map(static fn(array|string $d) => [is_string($d) ? $d : ($d['id'] ?? '—')], $dictionaries),
         );
 
         return Command::SUCCESS;

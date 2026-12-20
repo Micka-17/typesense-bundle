@@ -17,21 +17,27 @@
         "symfony/console": "^7.4 || ^8.0",
         "doctrine/orm": "^3.0",
         "doctrine/doctrine-bundle": "^2.14 || ^3.0",
-        "typesense/typesense-php": "^6.0",
+        "typesense/typesense-php": "^6.1.1",
         "symfony/http-client": "^7.4 || ^8.0",
         "symfony/messenger": "^7.4 || ^8.0"
     },
     "require-dev": {
-        "phpunit/phpunit": "^13.0",
+        "phpunit/phpunit": "^13.5",
         "symfony/phpunit-bridge": "^7.4 || ^8.0",
-        "phpstan/phpstan": "^2.1",
-        "phpspec/prophecy-phpunit": "^2.0"
+        "phpstan/phpstan": "^2.4",
+        "phpspec/prophecy-phpunit": "^2.0",
+        "symfony/twig-bundle": "^7.4 || ^8.0",
+        "symfony/security-csrf": "^7.4 || ^8.0",
+        "symfony/yaml": "^7.4 || ^8.0"
     },
     "autoload": {
         "psr-4": {
-            "Micka17\\TypesenseBundle\\": "src/",
-            "Micka17\\TypesenseBundle\\Tests\\": "tests/",
-            "Typesense\\": "vendor/typesense/typesense-php/src/"
+            "Micka17\\TypesenseBundle\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Micka17\\TypesenseBundle\\Tests\\": "tests/"
         }
     },
     "config": {

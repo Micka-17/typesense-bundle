@@ -121,13 +121,13 @@ All parameters are passed as keys in the `$params` array.
 
 | Parameter | Type | Description |
 |---|---|---|
-| `mmr_lambda` | float | Balance relevance/diversity: `1.0` = pure relevance, `0.0` = pure diversity. |
-| `mmr_embedding_field` | string | Vector field to use for diversity computation. |
+| `diversity_lambda` | float | Balance relevance/diversity: `1.0` = pure relevance, `0.0` = pure diversity. |
+| `curation_tags` | string | Triggers the curation item that holds the `diversity` metric. |
 
 Pass via `FinderService::searchWithDiversification()`:
 
 ```php
-$finder->searchWithDiversification('products', $params, mmrLambda: 0.7, mmrEmbeddingField: 'embedding');
+$finder->searchWithDiversification('products', $params, mmrLambda: 0.7, curationTags: 'diverse');
 ```
 
 ---
@@ -136,13 +136,13 @@ $finder->searchWithDiversification('products', $params, mmrLambda: 0.7, mmrEmbed
 
 | Parameter | Type | Description |
 |---|---|---|
-| `natural_language_query` | string | Free-text intent query (translated server-side to filters). |
-| `nl_search_model_id` | string | ID of the NL search model to use. |
+| `nl_query` | bool | Treat `q` as a free-text question, translated server-side to filters. |
+| `nl_model_id` | string | ID of the NL search model to use. |
 
 Pass via `FinderService::naturalLanguageSearch()`:
 
 ```php
-$finder->naturalLanguageSearch('products', 'laptops under 1000 euros with good battery', 'products-nl');
+$finder->naturalLanguageSearch('products', 'laptops under 1000 euros with good battery', 'products-nl', ['query_by' => 'name']);
 ```
 
 ---
@@ -174,7 +174,7 @@ $finder->unionSearch([
 ], ['per_page' => 10]);
 ```
 
-Each hit includes `_collection` indicating its source collection.
+Each hit includes `collection` indicating its source collection.
 
 | Parameter | Type | Description |
 |---|---|---|

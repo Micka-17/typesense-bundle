@@ -13,6 +13,8 @@ typesense:
         support-bot:
             model_name: openai/gpt-4o-mini
             api_key: '%env(OPENAI_API_KEY)%'
+            history_collection: conversation_store   # default; created when missing
+            max_bytes: 16384                         # default; limit sent to the LLM per call
             system_prompt: >
                 You are a helpful product assistant.
                 Answer based only on the provided search results.
@@ -45,13 +47,14 @@ class SupportController extends AbstractController
     public function ask(string $question): array
     {
         $result = $this->finder->conversationalSearch(
-            collection: 'products',
-            params: [
-                'q'        => $question,
-                'query_by' => 'name,description',
-                'per_page' => 5,
+            collectionName: 'products',
+            searchParameters: [
+                'q'              => $question,
+                'query_by'       => 'embedding',   // an auto-embedding field, see guide 02
+                'exclude_fields' => 'embedding',   // or its numbers fill the LLM context
+                'per_page'       => 5,
             ],
-            modelId: 'support-bot',
+            conversationModelId: 'support-bot',
         );
 
         return [
@@ -67,8 +70,9 @@ class SupportController extends AbstractController
 
 | Property | Type | Description |
 |---|---|---|
-| `$result->conversationAnswer` | `string` | LLM-generated answer |
+| `$result->conversationAnswer` | `?string` | LLM-generated answer |
 | `$result->conversationId` | `string` | Pass on follow-up queries |
+| `$result->llmError` | `?string` | Why the LLM failed, if it did |
 | `$result->hits` | `array` | Raw document hits used as context |
 | `$result->found` | `int` | Total matching documents |
 
@@ -80,27 +84,25 @@ Pass `$conversationId` back on every follow-up to maintain context:
 
 ```php
 // Turn 1
-$r1 = $this->finder->conversationalSearch('products', ['q' => 'best laptop for gaming'], 'support-bot');
+$r1 = $this->finder->conversationalSearch('products', ['q' => 'best laptop for gaming', 'query_by' => 'embedding', 'exclude_fields' => 'embedding'], 'support-bot');
 $conversationId = $r1->conversationId;
 // → "The ASUS ROG Zephyrus G16 is a top choice for gaming..."
 
 // Turn 2 — follow-up question
 $r2 = $this->finder->conversationalSearch(
     'products',
-    ['q' => 'what about battery life?'],
+    ['q' => 'what about battery life?', 'query_by' => 'embedding', 'exclude_fields' => 'embedding'],
     'support-bot',
     $conversationId,   // ← same conversation
 );
 // → "The ASUS ROG has a 90Wh battery rated for ~6 hours of light use..."
 ```
 
-Conversation history is stored as a regular Typesense collection automatically.
+Conversation history is stored in `history_collection`, for 24 hours by default (`ttl`, in seconds).
 
 ---
 
-## 4. Symfony controller — streaming JSON response
-
-For a chat-style UI, return a JSON stream:
+## 4. Symfony controller — JSON response
 
 ```php
 #[Route('/api/chat', methods: ['POST'])]
@@ -112,7 +114,7 @@ public function chat(Request $request): JsonResponse
 
     $result = $this->finder->conversationalSearch(
         'products',
-        ['q' => $question, 'query_by' => 'name,description', 'per_page' => 3],
+        ['q' => $question, 'query_by' => 'embedding', 'exclude_fields' => 'embedding', 'per_page' => 3],
         'support-bot',
         $conversationId,
     );
@@ -162,7 +164,7 @@ async function ask() {
 
 ## 6. Best practices
 
-**Token limits** — Each conversation turn appends to the context window. Set `max_tokens` or limit `per_page` to avoid exceeding the model's context limit.
+**Token limits** — Each conversation turn appends to the context window. Lower `max_bytes` or limit `per_page` to avoid exceeding the model's context limit.
 
 **Rate limiting** — LLM API calls are slow (~1–3s). Add a debounce or loading indicator in the UI.
 

@@ -5,9 +5,10 @@ namespace Micka17\TypesenseBundle\DependencyInjection;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\Extension;
+use Symfony\Component\DependencyInjection\Extension\PrependExtensionInterface;
 use Symfony\Component\DependencyInjection\Loader\YamlFileLoader;
 
-class TypesenseExtension extends Extension
+class TypesenseExtension extends Extension implements PrependExtensionInterface
 {
     public function load(array $configs, ContainerBuilder $container): void
     {
@@ -35,6 +36,11 @@ class TypesenseExtension extends Extension
             ]);
         }
 
+        $container->setParameter('typesense.http.timeout', $config['http']['timeout']);
+        $container->setParameter('typesense.http.num_retries', $config['http']['num_retries']);
+        $container->setParameter('typesense.http.retry_interval', $config['http']['retry_interval']);
+        $container->setParameter('typesense.http.llm_timeout', $config['http']['llm_timeout']);
+
         $container->setParameter('typesense.auto_update.enabled', $config['auto_update']['enabled']);
         $container->setParameter('typesense.auto_update.async', $config['auto_update']['mode'] === 'async');
         $container->setParameter('typesense.indexable_entities', $config['indexable_entities']);
@@ -52,13 +58,11 @@ class TypesenseExtension extends Extension
         $container->setParameter('typesense.analytics_rules', $config['analytics_rules']);
         $container->setParameter('typesense.nl_search_models', $config['nl_search_models']);
         $container->setParameter('typesense.conversation_models', $config['conversation_models']);
-
-        $this->addTwigNamespace($container);
     }
 
-    private function addTwigNamespace(ContainerBuilder $container): void
+    public function prepend(ContainerBuilder $container): void
     {
-        if (!class_exists('\Symfony\Bundle\TwigBundle\TwigBundle')) {
+        if (!$container->hasExtension('twig')) {
             return;
         }
 

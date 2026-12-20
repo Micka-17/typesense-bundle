@@ -12,6 +12,7 @@ class Result implements JsonSerializable
      * @param array<int, array<string, mixed>>   $hits
      * @param array<int, array<string, mixed>>   $facetCounts
      * @param array<string, mixed>|null          $conversation
+     * @param array<string, mixed>|null          $parsedNlQuery  Parameters the LLM generated from a natural language query
      */
     public function __construct(
         public readonly int $found,
@@ -20,6 +21,7 @@ class Result implements JsonSerializable
         public readonly array $facetCounts = [],
         public readonly ?string $searchCutoff = null,
         public readonly ?array $conversation = null,
+        public readonly ?array $parsedNlQuery = null,
     ) {}
 
     /**
@@ -34,6 +36,7 @@ class Result implements JsonSerializable
             facetCounts: $response['facet_counts'] ?? [],
             searchCutoff: isset($response['search_cutoff']) ? (string) $response['search_cutoff'] : null,
             conversation: $response['conversation'] ?? null,
+            parsedNlQuery: $response['parsed_nl_query'] ?? null,
         );
     }
 
@@ -54,6 +57,13 @@ class Result implements JsonSerializable
     }
 
     /**
+     * Typesense answers 200 even when the LLM failed: the reason is only given here.
+     */
+    public ?string $llmError {
+        get => $this->parsedNlQuery['error'] ?? $this->conversation['error'] ?? null;
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function toArray(): array
@@ -67,6 +77,10 @@ class Result implements JsonSerializable
 
         if ($this->conversation !== null) {
             $data['conversation'] = $this->conversation;
+        }
+
+        if ($this->parsedNlQuery !== null) {
+            $data['parsed_nl_query'] = $this->parsedNlQuery;
         }
 
         return $data;

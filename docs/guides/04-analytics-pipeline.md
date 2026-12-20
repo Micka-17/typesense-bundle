@@ -12,22 +12,22 @@ typesense:
     analytics_rules:
         popular_products:
             type: popular_queries
+            collection: products
+            event_type: search
             params:
-                source:
-                    collections: [products]
-                destination:
-                    collection: popular_queries   # auto-created by Typesense
+                destination_collection: popular_queries
                 limit: 1000
 
         no_results_queries:
             type: nohits_queries
+            collection: products
+            event_type: search
             params:
-                source:
-                    collections: [products]
-                destination:
-                    collection: no_results_queries
+                destination_collection: no_results_queries
                 limit: 500
 ```
+
+The destination collections must exist, with a `q` field (`string`) and a `count` field (`int32`).
 
 Apply to Typesense:
 

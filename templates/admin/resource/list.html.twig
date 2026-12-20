@@ -104,20 +104,17 @@
             <div class="table-responsive">
                 <table class="table table-hover mb-0 align-middle">
                     <thead class="table-light">
-                        <tr><th>ID</th><th>Synonymes</th><th></th></tr>
+                        <tr><th>Nom</th><th>Synonymes</th><th></th></tr>
                     </thead>
                     <tbody>
                     {% for item in items %}
                         <tr>
-                            <td><code class="text-primary">{{ item.id }}</code></td>
+                            <td><code class="text-primary">{{ item.name }}</code></td>
                             <td>
-                                {% for s in item.synonyms|slice(0, 6) %}
-                                    <span class="badge bg-info text-dark me-1 small">{{ s }}</span>
+                                {% for synonym in item.items|slice(0, 6) %}
+                                    <span class="badge bg-info text-dark me-1 small">{% if synonym.root|default %}{{ synonym.root }} → {% endif %}{{ synonym.synonyms|join(', ') }}</span>
                                 {% endfor %}
-                                {% if item.synonyms|length > 6 %}<span class="text-muted small">+{{ item.synonyms|length - 6 }}</span>{% endif %}
-                                {% if item.root is defined and item.root %}
-                                    <span class="badge bg-secondary ms-2 small">racine: {{ item.root }}</span>
-                                {% endif %}
+                                {% if item.items|length > 6 %}<span class="text-muted small">+{{ item.items|length - 6 }}</span>{% endif %}
                             </td>
                             <td class="text-end">
                                 <form action="{{ path('micka17_typesense_admin_resource_delete', {resource: resource, id: item[idKey]}) }}"

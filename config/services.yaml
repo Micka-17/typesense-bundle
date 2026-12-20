@@ -11,11 +11,15 @@ services:
   Micka17\TypesenseBundle\Service\TypesenseClient:
     public: true
     arguments:
-      $apiKey: '%env(TYPESENSE_API_KEY)%'
+      $apiKey: '%typesense.api_key%'
       $nodes: '%typesense.cluster.nodes%'
       $readPreference: '%typesense.cluster.read_preference%'
       $consistencyLevel: '%typesense.cluster.consistency_level%'
       $clusterEnabled: '%typesense.cluster.enabled%'
+      $timeout: '%typesense.http.timeout%'
+      $numRetries: '%typesense.http.num_retries%'
+      $retryInterval: '%typesense.http.retry_interval%'
+      $llmTimeout: '%typesense.http.llm_timeout%'
 
   Micka17\TypesenseBundle\Service\SchemaGenerator: ~
 
@@ -89,9 +93,13 @@ services:
     arguments:
       $models: '%typesense.conversation_models%'
 
+  Micka17\TypesenseBundle\Command\ReindexCommand:
+    public: true
+
   Micka17\TypesenseBundle\Command\TypesenseSyncCommand:
     public: true
     arguments:
+      $indexableEntities: '%typesense.indexable_entities%'
       $synonymSets: '%typesense.synonym_sets%'
       $curationSets: '%typesense.curation_sets%'
       $presets: '%typesense.presets%'
@@ -226,6 +234,8 @@ services:
       $indexedEntities: '%typesense.indexable_entities%'
       $dispatcher: '@Micka17\TypesenseBundle\Service\TypesenseDispatcher'
     tags:
-      - { name: 'doctrine.event_listener', event: 'postPersist', method: 'postPersist' }
-      - { name: 'doctrine.event_listener', event: 'postUpdate', method: 'postUpdate' }
-      - { name: 'doctrine.event_listener', event: 'preRemove', method: 'preRemove' }
+      - { name: 'doctrine.event_listener', event: 'onFlush' }
+      - { name: 'doctrine.event_listener', event: 'postPersist' }
+      - { name: 'doctrine.event_listener', event: 'postUpdate' }
+      - { name: 'doctrine.event_listener', event: 'postFlush' }
+      - { name: 'doctrine.event_listener', event: 'onClear' }
