@@ -14,36 +14,42 @@ jobs:
       fail-fast: false
       matrix:
         php: ['8.5']
-        symfony: ['7.4', '8.0']
+        symfony: ['7.4.*', '8.2.*']
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Start Typesense
+        run: |
+          docker run -d -p 8108:8108 typesense/typesense:30.2 --data-dir /tmp --api-key=xyz
+          timeout 60 sh -c 'until curl -sf http://localhost:8108/health; do sleep 1; done'
+
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
+          extensions: pdo_sqlite
           coverage: none
-
-      - name: Pin Symfony version
-        run: |
-          composer require --no-update \
-            "symfony/framework-bundle:^${{ matrix.symfony }}" \
-            "symfony/config:^${{ matrix.symfony }}" \
-            "symfony/dependency-injection:^${{ matrix.symfony }}" \
-            "symfony/console:^${{ matrix.symfony }}" \
-            "symfony/http-client:^${{ matrix.symfony }}" \
-            "symfony/phpunit-bridge:^${{ matrix.symfony }}"
-
-      - name: Install dependencies
-        run: composer install --no-interaction --prefer-dist
 
       - name: Validate composer.json
         run: composer validate --strict
 
+      - name: Pin Symfony version
+        run: |
+          jq --arg v '${{ matrix.symfony }}' '
+            def pin: with_entries(if .key | startswith("symfony/") then .value = $v else . end);
+            .require |= pin | ."require-dev" |= pin
+          ' composer.json > composer.pinned.json
+          mv composer.pinned.json composer.json
+
+      - name: Install dependencies
+        run: composer update --no-interaction --prefer-dist
+
       - name: Run PHPUnit
         run: vendor/bin/phpunit
+        env:
+          TYPESENSE_TEST_HOST: localhost
 
       - name: Run PHPStan
-        run: vendor/bin/phpstan analyse
+        run: vendor/bin/phpstan analyse --memory-limit=512M
