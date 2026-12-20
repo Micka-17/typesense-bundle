@@ -12,13 +12,15 @@ use ReflectionProperty;
 
 class TypesenseNormalizer
 {
-    /** @return array<string, mixed>|null */
+    /**
+     * @return array<string, mixed>|null Null when the entity must not be indexed
+     */
     public function normalize(object $entity): ?array
     {
-        $reflectionClass = $this->indexableClass($entity);
-        $indexableAttribute = ($reflectionClass?->getAttributes(TypesenseIndexable::class)[0] ?? null)?->newInstance();
+        $reflectionClass = $this->indexableClass($entity::class);
+        $indexableAttribute = $this->indexable($entity::class);
 
-        if ($reflectionClass === null || $indexableAttribute === null) {
+        if ($reflectionClass === null || $indexableAttribute === null || !IndexCondition::isMet($entity, $indexableAttribute)) {
             return null;
         }
 
@@ -70,13 +72,40 @@ class TypesenseNormalizer
     }
 
     /**
+     * The document to remove from the index because "indexIf" excludes the entity, null otherwise.
+     *
+     * @return array{collection: string, id: string}|null
+     */
+    public function excludedDocument(object $entity): ?array
+    {
+        $indexable = $this->indexable($entity::class);
+
+        if ($indexable === null || IndexCondition::isMet($entity, $indexable)) {
+            return null;
+        }
+
+        if (!method_exists($entity, 'getId') || $entity->getId() === null) {
+            return null;
+        }
+
+        return ['collection' => $indexable->collection, 'id' => (string) $entity->getId()];
+    }
+
+    /** @param class-string $class */
+    public function indexable(string $class): ?TypesenseIndexable
+    {
+        return ($this->indexableClass($class)?->getAttributes(TypesenseIndexable::class)[0] ?? null)?->newInstance();
+    }
+
+    /**
      * Attributes are not inherited: look for the annotated class from a Doctrine proxy or a subclass.
      *
+     * @param class-string $className
      * @return ReflectionClass<object>|null
      */
-    private function indexableClass(object $entity): ?ReflectionClass
+    private function indexableClass(string $className): ?ReflectionClass
     {
-        for ($class = new ReflectionClass($entity); $class !== false; $class = $class->getParentClass()) {
+        for ($class = new ReflectionClass($className); $class !== false; $class = $class->getParentClass()) {
             if ($class->getAttributes(TypesenseIndexable::class) !== []) {
                 return $class;
             }

@@ -220,8 +220,33 @@ Applied on the entity class. Defines the Typesense collection.
 | `collection`       | string   | —       | Collection name in Typesense                       |
 | `defaultSortingField` | string | —      | Field used for default sort (must be numeric; `sort` is turned on for it) |
 | `normalizerMethod` | string   | —       | Custom method on the entity to build the document  |
+| `indexIf`          | string   | —       | Method deciding whether the entity is indexed, see below |
 | `metadata`         | array    | []      | Arbitrary metadata attached to the collection      |
 | `options`          | array    | []      | Extra collection-level options (voice_query_model…)|
+
+#### Index only some entities: `indexIf`
+
+Name a public method without argument that returns a `bool`:
+
+```php
+#[TypesenseIndexable(collection: 'products', indexIf: 'isPubliclyVisible')]
+class Product
+{
+    public function isPubliclyVisible(): bool
+    {
+        return $this->status === Status::Published && $this->deletedAt === null;
+    }
+}
+```
+
+When it returns `false`, the document is not indexed; if it already was, it is removed. This holds for auto-update (sync and async), `#[TypesenseTouch]` and `typesense:reindex`. After adding `indexIf` to an existing project, run `typesense:reindex` once to remove the documents that should no longer be there.
+
+**Do not rely on it alone to protect private data.** The index follows the database, with limits:
+
+- In sync mode, a removal that fails because Typesense is down is only logged: the document stays searchable until the next change or reindex. Async mode retries. Keep a `filter_by` for sensitive content.
+- A condition that depends on the time (`publishAt <= now`) changes without any Doctrine event: schedule a `typesense:reindex`.
+- A condition that depends on another entity needs `#[TypesenseTouch]` on that entity.
+- `typesense:reindex` does not see the entities hidden by a Doctrine SQL filter (soft delete…), so it cannot remove their documents. Auto-update does remove them when they get hidden; for older ones, recreate the collection.
 
 ### `#[TypesenseField]`
 

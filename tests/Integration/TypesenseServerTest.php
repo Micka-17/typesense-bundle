@@ -6,6 +6,8 @@ namespace Micka17\TypesenseBundle\Tests\Integration;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
+use Micka17\TypesenseBundle\Messenger\IndexDocumentMessage;
+use Micka17\TypesenseBundle\Messenger\IndexDocumentMessageHandler;
 use Micka17\TypesenseBundle\Service\FinderService;
 use Micka17\TypesenseBundle\Service\SchemaDiffService;
 use Micka17\TypesenseBundle\Service\TypesenseClient;
@@ -114,6 +116,64 @@ class TypesenseServerTest extends TestCase
         $this->em->flush();
         $this->expectException(ObjectNotFound::class);
         $this->document(1);
+    }
+
+    public function testVisibilityTransitions(): void
+    {
+        $product = new Product('Secret', 1);
+        $product->visible = false;
+        $this->em->persist($product);
+        $this->em->flush();
+        $this->assertFalse($this->client->documentExists(self::COLLECTION, '1'));
+
+        $product->visible = true;
+        $this->em->flush();
+        $this->assertTrue($this->client->documentExists(self::COLLECTION, '1'));
+
+        $product->visible = false;
+        $this->em->flush();
+        $this->assertFalse($this->client->documentExists(self::COLLECTION, '1'));
+
+        // Through #[TypesenseTouch]: changing a child must not bring the parent back.
+        $product->reviews->add(new Review($product, 5));
+        $this->em->flush();
+        $this->assertFalse($this->client->documentExists(self::COLLECTION, '1'));
+    }
+
+    public function testMessengerHandlerFollowsVisibility(): void
+    {
+        $this->givenProducts();
+        $handler = $this->kernel->getContainer()->get(IndexDocumentMessageHandler::class);
+
+        // SQL updates are not seen by the listener: only the handler can react.
+        $this->em->getConnection()->executeStatement('UPDATE Product SET visible = 0 WHERE id = 1');
+        $this->em->clear();
+        $handler(new IndexDocumentMessage(Product::class, '1'));
+        $this->assertFalse($this->client->documentExists(self::COLLECTION, '1'));
+
+        $this->em->getConnection()->executeStatement('UPDATE Product SET visible = 1 WHERE id = 1');
+        $this->em->clear();
+        $handler(new IndexDocumentMessage(Product::class, '1'));
+        $this->assertTrue($this->client->documentExists(self::COLLECTION, '1'));
+
+        $this->em->getConnection()->executeStatement('DELETE FROM Product WHERE id = 1');
+        $this->em->clear();
+        $handler(new IndexDocumentMessage(Product::class, '1'));
+        $this->assertFalse($this->client->documentExists(self::COLLECTION, '1'));
+    }
+
+    public function testReindexRemovesExcludedDocuments(): void
+    {
+        for ($i = 0; $i < 60; $i++) {
+            $this->em->persist(new Product("Product $i", $i));
+        }
+        $this->em->flush();
+        $this->em->getConnection()->executeStatement('UPDATE Product SET visible = 0 WHERE id <= 55');
+        $this->em->clear();
+
+        $this->assertStringContainsString('55', $this->runCommand('typesense:reindex', ...['entity' => Product::class]));
+
+        $this->assertSame(5, $this->client->retrieveCollection(self::COLLECTION)['num_documents']);
     }
 
     public function testRemovingAnEntityMissingFromTheIndexIsFine(): void

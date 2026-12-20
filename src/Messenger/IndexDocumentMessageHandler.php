@@ -23,6 +23,18 @@ final class IndexDocumentMessageHandler
         $entity = $this->em->find($message->entityClass, $message->entityId);
 
         if ($entity === null) {
+            // Deleted since, or hidden by a Doctrine SQL filter such as a soft delete.
+            $indexable = $this->normalizer->indexable($message->entityClass);
+            if ($indexable?->indexIf !== null) {
+                $this->manager->deleteDocument($indexable->collection, $message->entityId);
+            }
+
+            return;
+        }
+
+        $excluded = $this->normalizer->excludedDocument($entity);
+        if ($excluded !== null) {
+            $this->manager->deleteDocument($excluded['collection'], $excluded['id']);
             return;
         }
 

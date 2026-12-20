@@ -10,6 +10,7 @@ use Typesense\ApiCall;
 use Typesense\Client;
 use Typesense\Exceptions\ObjectNotFound;
 use Typesense\Exceptions\TypesenseClientError;
+use Typesense\FilterBy;
 
 class TypesenseClient
 {
@@ -153,6 +154,25 @@ class TypesenseClient
         } catch (ObjectNotFound) {
             return ['id' => $documentId];
         }
+    }
+
+    /**
+     * Deletes documents by id. Ids missing from the collection are ignored.
+     *
+     * @param list<string> $documentIds
+     * @return int Number of documents actually deleted
+     */
+    public function deleteDocuments(string $collectionName, array $documentIds): int
+    {
+        $deleted = 0;
+        // The filter travels in the query string, limited to 4000 characters.
+        foreach (array_chunk($documentIds, 25) as $ids) {
+            $filter = 'id:[' . implode(',', array_map(FilterBy::escape(...), $ids)) . ']';
+            $response = $this->client->collections[$collectionName]->documents->delete(['filter_by' => $filter]);
+            $deleted += $response['num_deleted'] ?? 0;
+        }
+
+        return $deleted;
     }
 
     /**

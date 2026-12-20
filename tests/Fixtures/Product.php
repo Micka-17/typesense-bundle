@@ -11,7 +11,7 @@ use Micka17\TypesenseBundle\Attribute\TypesenseField;
 use Micka17\TypesenseBundle\Attribute\TypesenseIndexable;
 
 #[ORM\Entity]
-#[TypesenseIndexable(collection: 'bundle_test_products', defaultSortingField: 'price', enableNestedFields: true)]
+#[TypesenseIndexable(collection: 'bundle_test_products', defaultSortingField: 'price', enableNestedFields: true, indexIf: 'isVisible')]
 class Product
 {
     #[ORM\Id, ORM\GeneratedValue, ORM\Column]
@@ -30,6 +30,9 @@ class Product
     public Availability $availability = Availability::InStock;
 
     #[ORM\Column]
+    public bool $visible = true;
+
+    #[ORM\Column]
     #[TypesenseField]
     public \DateTimeImmutable $createdAt;
 
@@ -44,6 +47,11 @@ class Product
         $this->price = $price;
         $this->createdAt = new \DateTimeImmutable('2026-01-01 00:00:00 UTC');
         $this->reviews = new ArrayCollection();
+    }
+
+    public function isVisible(): bool
+    {
+        return $this->visible;
     }
 
     public function getId(): ?int

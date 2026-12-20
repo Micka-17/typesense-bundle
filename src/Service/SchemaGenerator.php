@@ -34,6 +34,9 @@ class SchemaGenerator
             throw new \InvalidArgumentException("L'entité '$entityClass' n'a pas l'attribut #[TypesenseIndexable].");
         }
 
+        // Fails when the schema is built: during an auto-update, the error would only be logged.
+        IndexCondition::validate($reflectionClass->getName(), $indexableAttribute);
+
         $typesenseFields = [];
 
         foreach ($reflectionClass->getProperties() as $property) {
